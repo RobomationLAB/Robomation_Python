@@ -29,6 +29,8 @@ from timeit import default_timer as timer
 READY_TIMEOUT = 3.0
 # _release() 에서 종료 패킷을 전송할 수 있게 주는 유예 시간.
 RELEASE_TIMEOUT = 1.0
+# 연결이 끊긴 채 이만큼 지나면 동작 완료 대기를 포기한다.
+WAIT_LOST_TIMEOUT = 1.5
 
 
 class Evaluation(object):
@@ -310,19 +312,33 @@ class Runner(object):
 
     @staticmethod
     def wait_until(condition, arg=None):
-        # 조건이 로봇의 바운드 메서드면(모든 완료 대기가 그렇다), 그 로봇이 한 번도
-        # 연결되지 않았을 때는 완료 신호가 올 수 없으므로 기다리지 않는다.
-        # 연결됐다가 통신이 끊긴 경우는 _ready 가 유지되므로 기존대로 계속 기다린다.
+        # 조건이 로봇의 바운드 메서드면(모든 완료 대기가 그렇다), 완료 신호가 올 수
+        # 없는 상황에서 영원히 기다리지 않도록 두 가지를 함께 본다.
+        #   1) 한 번도 연결되지 않았거나 dispose 됐다 (_ready == False) → 즉시 포기
+        #   2) 연결됐다가 끊겼다 → WAIT_LOST_TIMEOUT 만큼만 복구를 기다린다
         roboid = getattr(getattr(condition, "__self__", None), "_roboid", None)
 
         evaluation = Evaluation(condition)
         evaluation._set_arg(arg)
         Runner._evaluator._add(evaluation)
         Runner.start()
+        lost_at = 0
         while evaluation._result == False:
-            if roboid is not None and roboid._ready == False:
-                evaluation._cancel()  # 평가 목록에 남지 않도록 완료로 표시
-                break
+            if roboid is not None:
+                if roboid._ready == False:
+                    evaluation._cancel()  # 평가 목록에 남지 않도록 완료로 표시
+                    break
+                if roboid.is_connected():
+                    lost_at = 0           # 돌아왔다 → 끊긴 시간을 다시 센다
+                else:
+                    now = timer()
+                    if lost_at == 0:
+                        lost_at = now
+                    elif now - lost_at > WAIT_LOST_TIMEOUT:
+                        # 조용히 반환하면 동작이 왜 일찍 끝났는지 알 수 없다.
+                        Runner._print_roboid_error(roboid, "Connection lost, stopped waiting")
+                        evaluation._cancel()
+                        break
             time.sleep(0.01)
 
     @staticmethod

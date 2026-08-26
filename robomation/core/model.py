@@ -566,3 +566,20 @@ class Robot(NamedElement):
         if self._roboid:
             return self._roboid.is_connected()
         return False
+
+    def is_ready(self):
+        # 첫 센서 패킷까지 해석돼 명령을 받을 준비가 됐는가.
+        if self._roboid:
+            return self._roboid._ready
+        return False
+
+    def connection_state(self):
+        # 'connected' | 'not_connected' | 'disposed'
+        # 내부 상태를 직접 들여다보지 않고도 셋을 구분할 수 있게 한다.
+        if self._roboid is None:
+            return "not_connected"
+        if self._roboid._is_disposed():
+            return "disposed"
+        if self._roboid.is_connected():
+            return "connected"
+        return "not_connected"

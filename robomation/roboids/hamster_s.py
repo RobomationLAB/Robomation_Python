@@ -497,12 +497,20 @@ class HamsterS(Robot):
             self.write(HamsterS.RIGHT_WHEEL, self._get_speed(speed))
 
     def _move_distance_impl(self, data, unit):
+        # 거리 0 은 장치에서 '거리 제한 없음' 을 뜻해 무한 주행이 된다. 이동 없음으로 처리.
+        if data == 0: return
         self._begin_speed()
         # -128 (sentinel) → default, 아니면 사용자 값 그대로 (sign 은 data 부호로 결정)
         cur_l = self.read(HamsterS.LEFT_WHEEL)
         cur_r = self.read(HamsterS.RIGHT_WHEEL)
         base_l = HamsterS._SPEED if cur_l == -128 else cur_l
         base_r = HamsterS._SPEED if cur_r == -128 else cur_r
+        # 양쪽 다 0 이면 완료 이벤트가 오지 않아 무한 대기가 된다 → 기본 속도로.
+        if base_l == 0 and base_r == 0:
+            base_l = base_r = HamsterS._SPEED
+        # 진행 방향은 거리 부호가 결정한다.
+        # 좌우 속도의 합이 진행 성분이므로 그 부호만 거리 부호에 맞추고,
+        # 좌우 차등(곡선 주행·제자리 회전) 패턴은 그대로 유지한다.
         self.write(HamsterS.LEFT_WHEEL, base_l if data > 0 else -base_l)
         self.write(HamsterS.RIGHT_WHEEL, base_r if data > 0 else -base_r)
         self._mark_speed()

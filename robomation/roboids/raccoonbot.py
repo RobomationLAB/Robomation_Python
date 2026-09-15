@@ -728,9 +728,13 @@ class RaccoonBot(Robot):
         self._conveyor_set = True
 
     def _conveyor_move_impl(self, data, unit):
+        # 거리 0 은 장치에서 '거리 제한 없음(속도 모드)' 을 뜻해 무한 주행이 된다. 이동 없음으로 처리.
+        if data == 0: return
         self._begin_conveyor_speed()
-        # 미설정 → default 100, 설정됨 → 사용자 값 그대로 (sign 은 data 부호로 결정)
-        base = 100 if self._conveyor_set is not True else self.read(RaccoonBot.CONVEYOR_SPEED)
+        # 진행 방향은 거리 부호만으로 결정하고, 설정된 속도에서는 크기만 물려받는다.
+        base = abs(self.read(RaccoonBot.CONVEYOR_SPEED)) if self._conveyor_set is True else 0
+        # 미설정이거나 속도 0 → 기본 속도 (속도 0 이면 완료 이벤트가 오지 않는다)
+        if base == 0: base = 100  
         self.write(RaccoonBot.CONVEYOR_SPEED, base if data > 0 else -base)
         self._mark_conveyor_speed()
         distance = abs(data) * RaccoonBot._CONVEYOR_CM_TO_PULSE

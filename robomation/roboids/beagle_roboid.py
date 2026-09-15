@@ -26,7 +26,6 @@ from timeit import default_timer as timer
 
 from robomation.core.runner import Runner, RELEASE_TIMEOUT
 from robomation.core.model import DeviceType, DataType, Roboid
-from robomation.core.utils import Utils
 from robomation.core.serial_connector import NusSerialConnector, Result
 from robomation.roboids.beagle import Beagle  
 
@@ -364,7 +363,7 @@ class BeagleRoboid(Roboid):
             self._right_encoder_device._put(self._to_int32(value))
 
             # temperature
-            temperature = Utils.round(packet[13] / 2.0 + 23.0)
+            temperature = round(self._to_int8(packet[13]) / 2.0 + 23.0)
             self._temperature_device._put(temperature)
 
             # signal strength

@@ -30,7 +30,7 @@ from robomation.core.runner import Runner
 from robomation.roboids import HamsterS, Hamster, Pio, Turtle, Beagle, RaccoonBot, CheeseStick
 from robomation.ai import ASR, FaceDetection, DetailedFaceDetection, FaceExpression, HandDetection, BodyDetection, ObjectDetection, ColorDetection, ArucoMarker, SelfDriving
 
-__version__ = "0.1.0"
+# __version__ = 
 # __author__ = 
 # __email__ =
 

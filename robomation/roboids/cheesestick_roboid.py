@@ -1035,7 +1035,7 @@ class CheeseStickRoboid(Roboid):
             self._event_clip_id = clip_id
 
             temperature = self._to_int8(int(packet[34:36], 16))
-            temperature = Utils.round(temperature / 2.0 + 23.0)
+            temperature = round(temperature / 2.0 + 23.0)
             self._temperature_device._put(temperature)
 
             signal_strength = self._to_int8(int(packet[36:38], 16))

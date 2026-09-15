@@ -26,7 +26,6 @@ from timeit import default_timer as timer
 
 from robomation.core.runner import Runner, RELEASE_TIMEOUT
 from robomation.core.model import DeviceType, DataType, Roboid
-from robomation.core.utils import Utils
 from robomation.core.serial_connector import SerialConnector, Result
 from robomation.roboids.turtle import Turtle  
 
@@ -338,7 +337,7 @@ class TurtleRoboid(Roboid):
         
         # ── 기타 센서 ──
         temperature = self._to_int8(int(packet[32:34], 16))
-        temperature = Utils.round(temperature / 2.0 + 24.0)
+        temperature = round(temperature / 2.0 + 24.0)
         self._temperature_device._put(temperature)
 
         signal_strength = self._to_int8(int(packet[34:36], 16))
@@ -433,7 +432,7 @@ class TurtleRoboid(Roboid):
                 result += self._to_hex(self._sound_note)
                 result += "00"
             else:
-                result += self._to_hex3(Utils.round(self._sound_buzz  * 100))
+                result += self._to_hex3(round(self._sound_buzz  * 100))
                 result += "00" * 2
 
             # 라인트레이싱 speed / gain

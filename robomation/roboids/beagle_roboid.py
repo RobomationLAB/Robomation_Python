@@ -29,6 +29,17 @@ from robomation.core.model import DeviceType, DataType, Roboid
 from robomation.core.serial_connector import NusSerialConnector, Result
 from robomation.roboids.beagle import Beagle  
 
+
+# 센서 패킷은 타입별로 나뉘어 오고(0x10 RoboticsCar / 0x20 IMU / 0x30 Lidar),
+# 요청 회전은 _encode_motoring_packet 이 주도한다.
+# 패킷 하나만으로는 전체 센서값이 채워지지 않으므로 0x10 과 0x20 을 모두 본 시점을 연결 완료로 본다.
+# 라이다(0x30)는 lidar_power() 로 켜야 오고 사분면 4개가 모여야 채워지므로 연결 완료 조건에서 빼고 lidar_ready() 에 맡긴다.
+SENSORY_CAR_SEEN = 0b01
+SENSORY_IMU_SEEN = 0b10
+SENSORY_ALL_SEEN = SENSORY_CAR_SEEN | SENSORY_IMU_SEEN
+SENSORY_READY_TIMEOUT = 0.3
+
+
 class BeagleConnectionChecker(object):
     def __init__(self, roboid):
         self._roboid = roboid
@@ -95,6 +106,8 @@ class BeagleRoboid(Roboid):
         
         self._packet_sent = 0
         self._packet_received = 0
+        self._sensory_seen = 0        # 지금까지 수신한 패킷 타입 비트마스크
+        self._sensory_deadline = 0    # 타입을 다 못 봤을 때 ready 로 넘어가는 시각
 
         self._create_model()
 
@@ -266,6 +279,8 @@ class BeagleRoboid(Roboid):
 
         self._packet_sent = 0
         self._packet_received = 0
+        self._sensory_seen = 0        # 지금까지 수신한 패킷 타입 비트마스크
+        self._sensory_deadline = 0    # 타입을 다 못 봤을 때 ready 로 넘어가는 시각
 
     def _request_motoring_data(self):
         with self._thread_lock:
@@ -338,6 +353,7 @@ class BeagleRoboid(Roboid):
         
         if packet[0] == 0x10:   # RoboticsCar Data
             if packet[1] != 29: return False
+            self._sensory_seen |= SENSORY_CAR_SEEN
 
             # index
             index = packet[2]
@@ -418,6 +434,7 @@ class BeagleRoboid(Roboid):
             self._packet_received = 1
         elif packet[0] == 0x20:   # IMU Data
             if packet[1] < 38 or len(packet) < packet[1] + 2: return False
+            self._sensory_seen |= SENSORY_IMU_SEEN
 
             # index
             index = packet[2]
@@ -565,6 +582,34 @@ class BeagleRoboid(Roboid):
                             self._lidar_directions_device._put_at(i, avg)
                             start += sz
             self._packet_received = 3
+        else:
+            # 알 수 없는 타입. 아무 센서도 해석하지 않았으므로 수신 성공으로 보지 않는다.
+            return False
+        return True
+
+    def _is_sensory_ready(self):
+        # 패킷 하나에는 타입 하나분의 센서값만 담긴다.
+        # 연결 직후 엔코더/배터리(0x10)나 자이로/가속도(0x20)가 초기값 0 으로 남는 것을 막기 위해
+        # 두 타입을 모두 본 뒤에 연결 완료로 본다.
+        # 어느 한쪽이 오지 않는 구성에서도 연결이 막히지 않도록,
+        # 첫 패킷 이후 SENSORY_READY_TIMEOUT 이 지나면 받은 것만으로 완료 처리한다.
+        if self._sensory_seen & SENSORY_ALL_SEEN == SENSORY_ALL_SEEN:
+            return True
+        now = timer()
+        if self._sensory_deadline == 0:
+            self._sensory_deadline = now + SENSORY_READY_TIMEOUT
+            return False
+        if now < self._sensory_deadline:
+            return False
+        # 상한에 걸려 연결을 여는 경로.
+        # 요청 회전은 라이브러리가 주도하므로 정상이라면 여기에 닿지 않는다.
+        # ready 는 연결당 한 번만 서기 때문에 이 경고도 연결당 최대 1회 출력된다.
+        missing = ", ".join(name for bit, name in
+                            ((SENSORY_CAR_SEEN, "robotics car (0x10)"),
+                             (SENSORY_IMU_SEEN, "imu (0x20)"))
+                            if self._sensory_seen & bit == 0)
+        Runner._print_roboid_error(
+            self, "Sensory data not received: {}; some sensor values may be stale".format(missing))
         return True
 
     def _encode_motoring_packet(self):
@@ -701,7 +746,7 @@ class BeagleRoboid(Roboid):
             if packets:
                 for packet in packets:
                     if self._decode_sensory_packet(packet):
-                        if self._ready == False:
+                        if self._ready == False and self._is_sensory_ready():
                             self._ready = True
                             Runner._register_checked(self)
                         self._notify_sensory_device_data_changed()

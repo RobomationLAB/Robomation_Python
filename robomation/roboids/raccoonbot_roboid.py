@@ -29,6 +29,17 @@ from robomation.core.model import DeviceType, DataType, Roboid
 from robomation.core.serial_connector import SerialConnector, Result
 from robomation.roboids.raccoonbot import RaccoonBot
 
+
+# 센서 패킷은 mux 슬롯(0=Default / 1=Peripheral / 2=End Effector)으로 나뉘어 오기 때문에,
+# 패킷 하나만으로는 전체 센서값이 채워지지 않는다. 세 슬롯을 모두 본 시점을 연결 완료로 본다.
+# 비트 번호가 곧 와이어의 mux 값이라, 비트는 분기 밖에서 1 << mux 로 한 번에 세운다.
+MUX_DEFAULT_SEEN = 0b001
+MUX_PERIPHERAL_SEEN = 0b010
+MUX_END_EFFECTOR_SEEN = 0b100
+MUX_ALL_SEEN = MUX_DEFAULT_SEEN | MUX_PERIPHERAL_SEEN | MUX_END_EFFECTOR_SEEN
+MUX_READY_TIMEOUT = 0.3
+
+
 class RaccoonBotConnectionChecker(object):
     def __init__(self, roboid):
         self._roboid = roboid
@@ -47,6 +58,8 @@ class RaccoonBotRoboid(Roboid):
 
         # Multiplexer (Default / Peripheral / End Effector)
         self._mux = 0
+        self._mux_seen = 0        # 지금까지 수신한 mux 슬롯 비트마스크
+        self._mux_deadline = 0    # 슬롯을 다 못 봤을 때 ready 로 넘어가는 시각
 
         # ── Motoring 상태 ──
         # EFFECTOR (매 사이클 read)
@@ -227,6 +240,8 @@ class RaccoonBotRoboid(Roboid):
 
         # Multiplexer (Default / Peripheral / End Effector)
         self._mux = 0
+        self._mux_seen = 0
+        self._mux_deadline = 0
 
         # ── Motoring 상태 ──
         self._mode = 0
@@ -364,6 +379,7 @@ class RaccoonBotRoboid(Roboid):
         # MultiPlexer
         mux = int(packet[24:25], 16)
         self._mux = mux
+        self._mux_seen |= 1 << mux
 
         if mux == 0:  # Default
             pressed = int(packet[26:28], 16)
@@ -591,13 +607,37 @@ class RaccoonBotRoboid(Roboid):
             self._packet_sent = 1
             return result
 
+    def _is_sensory_ready(self):
+        # 말단장치(mux 2)처럼 연결 직후 바로 읽히는 값이 초기값 0 으로 남는 것을 막기 위해, 
+        # 세 슬롯을 모두 본 뒤에 연결 완료로 본다.
+        # 슬롯 일부가 오지 않는 구성에서도 연결이 막히지 않도록,
+        # 첫 패킷 이후 MUX_READY_TIMEOUT 이 지나면 받은 것만으로 완료 처리한다.
+        if self._mux_seen & MUX_ALL_SEEN == MUX_ALL_SEEN:
+            return True
+        now = timer()
+        if self._mux_deadline == 0:
+            self._mux_deadline = now + MUX_READY_TIMEOUT
+            return False
+        if now < self._mux_deadline:
+            return False
+        # 상한에 걸려 연결을 여는 경로.
+        # ready 는 연결당 한 번만 서기 때문에 이 경고도 연결당 최대 1회 출력된다.
+        missing = ", ".join(name for bit, name in
+                            ((MUX_DEFAULT_SEEN, "default"),
+                             (MUX_PERIPHERAL_SEEN, "peripheral"),
+                             (MUX_END_EFFECTOR_SEEN, "end effector"))
+                            if self._mux_seen & bit == 0)
+        Runner._print_roboid_error(
+            self, "Sensory data not received: {}; some sensor values may be stale".format(missing))
+        return True
+
     def _receive(self, connector):
         if connector:
             packets = connector.read()
             if packets:
                 for packet in packets:
                     if self._decode_sensory_packet(packet):
-                        if self._ready == False:
+                        if self._ready == False and self._is_sensory_ready():
                             self._ready = True
                             Runner._register_checked(self)
                         self._notify_sensory_device_data_changed()

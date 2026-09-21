@@ -25,6 +25,16 @@ from robomation.core.utils import Utils
 from robomation.core.serial_connector import SerialConnector, Result
 from robomation.roboids.cheesestick import CheeseStick  
 
+
+# 로봇이 보내는 mode(1=본체 / 2=HAT / 3=PID / 4=NeoPixel / 5=SUT)는 확장모듈 장착·지정 상태에 따라 섞여서 온다. 
+# 인코더는 받은 mode 를 그대로 되돌려줄 뿐이라 본체 패킷을 요청할 수단이 없으므로, 
+# mode 1 을 한 번 볼 때까지 기다려 본체 센서를 확보한다.
+SENSORY_BASE_SEEN = 0b1
+SENSORY_ALL_SEEN = SENSORY_BASE_SEEN
+
+# 확장모듈이 많을수록 mode 1 의 비율이 낮아지므로 상한은 다른 로봇보다 넉넉히 잡는다.
+SENSORY_READY_TIMEOUT = 1.0
+
 class _5x5Matrix:
     def __init__(self):
         self._data = {}
@@ -251,6 +261,8 @@ class CheeseStickRoboid(Roboid):
 
         self._packet_sent = 0
         self._packet_received = 0
+        self._sensory_seen = 0        # 지금까지 수신한 mode 비트마스크
+        self._sensory_deadline = 0    # 본체 패킷을 못 받았을 때 ready 로 넘어가는 시각
 
         self._create_model()
 
@@ -525,6 +537,9 @@ class CheeseStickRoboid(Roboid):
     
     def _reset(self):
         super(CheeseStickRoboid, self)._reset()
+
+        self._sensory_seen = 0
+        self._sensory_deadline = 0
 
         # ── CheeseStick 디바이스 ──
         # ── Motoring 상태 (effector: 매 사이클 read / command: _is_written latch) ──
@@ -944,6 +959,7 @@ class CheeseStickRoboid(Roboid):
         mode = int(packet[0:1], 16)
         product_id = int(packet[1:2], 16)
         if mode == 1:       # CheeseStick
+            self._sensory_seen |= SENSORY_BASE_SEEN
             sa_input = int(packet[2:4], 16)
             if self._sa_mode == 0:  # digital
                 self._sa_input_device._put(sa_input)
@@ -1375,13 +1391,36 @@ class CheeseStickRoboid(Roboid):
             self._packet_sent = 1
             return result
 
+    def _is_sensory_ready(self):
+        # 패킷 하나에는 mode 하나분의 센서값만 담긴다.
+        # 확장모듈을 꽂으면 mode 가 섞여 오므로, 본체 센서가 초기값 0 으로 남는 것을 막기 위해
+        # mode 1 을 한 번 본 뒤에 연결 완료로 본다. HAT/PID 센서는 사용자가 종류를 지정해야
+        # 해석되므로 연결 완료 조건에 넣지 않는다.
+        if self._sensory_seen & SENSORY_ALL_SEEN == SENSORY_ALL_SEEN:
+            return True
+        now = timer()
+        if self._sensory_deadline == 0:
+            self._sensory_deadline = now + SENSORY_READY_TIMEOUT
+            return False
+        if now < self._sensory_deadline:
+            return False
+        # 상한에 걸려 연결을 여는 경로.
+        # 본체 패킷은 어떤 구성에서도 섞여 오므로 정상이라면 여기에 닿지 않는다.
+        # ready 는 연결당 한 번만 서기 때문에 이 경고도 연결당 최대 1회 출력된다.
+        missing = ", ".join(name for bit, name in
+                            ((SENSORY_BASE_SEEN, "base (mode 1)"),)
+                            if self._sensory_seen & bit == 0)
+        Runner._print_roboid_error(
+            self, "Sensory data not received: {}; some sensor values may be stale".format(missing))
+        return True
+
     def _receive(self, connector):
         if connector:
             packets = connector.read()
             if packets:
                 for packet in packets:
                     if self._decode_sensory_packet(packet):
-                        if self._ready == False:
+                        if self._ready == False and self._is_sensory_ready():
                             self._ready = True
                             Runner._register_checked(self)
                         self._notify_sensory_device_data_changed()

@@ -29,6 +29,15 @@ from robomation.core.utils import Utils
 from robomation.core.serial_connector import SerialConnector, Result
 from robomation.roboids.hamster import Hamster  
 
+
+# light 와 temperature/battery 는 한 패킷에 함께 오지 않고 flag 비트로 교대 수신된다.
+# 패킷 하나만으로는 한쪽이 초기값 0 으로 남으므로, 양쪽을 모두 본 시점을 연결 완료로 본다.
+SENSORY_LIGHT_SEEN = 0b01
+SENSORY_TEMP_SEEN = 0b10
+SENSORY_ALL_SEEN = SENSORY_LIGHT_SEEN | SENSORY_TEMP_SEEN
+SENSORY_READY_TIMEOUT = 0.3
+
+
 class HamsterConnectionChecker(object):
     def __init__(self, roboid):
         self._roboid = roboid
@@ -73,6 +82,8 @@ class HamsterRoboid(Roboid):
                 
         self._packet_sent = 0
         self._packet_received = 0
+        self._sensory_seen = 0        # 지금까지 수신한 flag 계열 비트마스크
+        self._sensory_deadline = 0    # 양쪽을 다 못 봤을 때 ready 로 넘어가는 시각
 
         self._create_model()
 
@@ -172,6 +183,9 @@ class HamsterRoboid(Roboid):
     def _reset(self):
         super(HamsterRoboid, self)._reset()
 
+        self._sensory_seen = 0
+        self._sensory_deadline = 0
+
         # ── Motoring 상태 (effector: 매 사이클 read / command: _is_written latch) ──
         self._left_wheel = -128
         self._right_wheel = -128
@@ -254,9 +268,11 @@ class HamsterRoboid(Roboid):
 
         flag = int(packet[28:30], 16)
         if flag == 0:
+            self._sensory_seen |= SENSORY_LIGHT_SEEN
             light = int(packet[30:34], 16)
             self._light_device._put(light)
         else:
+            self._sensory_seen |= SENSORY_TEMP_SEEN
             temperature = self._to_int8(int(packet[30:32], 16))
             temperature = Utils.round(temperature / 2.0 + 23.0)
             self._temperature_device._put(temperature)
@@ -352,13 +368,36 @@ class HamsterRoboid(Roboid):
             self._packet_sent = 1
             return result
 
+    def _is_sensory_ready(self):
+        # 패킷 하나에는 light 와 temperature/battery 중 한쪽만 담긴다.
+        # flag 가 0/1 로 교대하므로, 양쪽을 모두 본 뒤에 연결 완료로 본다.
+        # 교대가 깨지는 구성에서도 연결이 막히지 않도록,
+        # 첫 패킷 이후 SENSORY_READY_TIMEOUT 이 지나면 받은 것만으로 완료 처리한다.
+        if self._sensory_seen & SENSORY_ALL_SEEN == SENSORY_ALL_SEEN:
+            return True
+        now = timer()
+        if self._sensory_deadline == 0:
+            self._sensory_deadline = now + SENSORY_READY_TIMEOUT
+            return False
+        if now < self._sensory_deadline:
+            return False
+        # 상한에 걸려 연결을 여는 경로.
+        # flag 가 0/1 로 교대한다면 정상적으로는 여기에 닿지 않는다.
+        # ready 는 연결당 한 번만 서기 때문에 이 경고도 연결당 최대 1회 출력된다.
+        missing = ", ".join(name for bit, name in
+                            ((SENSORY_LIGHT_SEEN, "light"), (SENSORY_TEMP_SEEN, "temperature/battery"))
+                            if self._sensory_seen & bit == 0)
+        Runner._print_roboid_error(
+            self, "Sensory data not received: {}; some sensor values may be stale".format(missing))
+        return True
+
     def _receive(self, connector):
         if connector:
             packets = connector.read()
             if packets:
                 for packet in packets:
                     if self._decode_sensory_packet(packet):
-                        if self._ready == False:
+                        if self._ready == False and self._is_sensory_ready():
                             self._ready = True
                             Runner._register_checked(self)
                         self._notify_sensory_device_data_changed()

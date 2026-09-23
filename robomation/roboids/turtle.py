@@ -31,12 +31,11 @@ from robomation.core.serial_connector import parse_connect_args
 _WheelUnit       = Literal['left', 'right', 'both']
 _DistUnit        = Literal['cm', 'mm', 'inch']
 _TurnDir         = Literal['left', 'right']
-_PivotBase       = Literal['left_pen', 'right_pen', 'left_wheel', 'right_wheel']
+_PivotBase       = Literal['left_wheel', 'right_wheel']
 _PivotDir        = Literal['forward', 'backward']
 _CircleDir       = Literal['left_forward', 'left_backward', 'right_forward', 'right_backward']
 _TraceLine       = Literal['black', 'red', 'green', 'blue', 'any']
-_UntilLine       = Literal['black', 'red', 'green', 'blue', 'any']
-_UntilColor      = Literal['black', 'red', 'yellow', 'green', 'cyan', 'blue', 'magenta', 'any']
+_TraceColor      = Literal['black', 'red', 'yellow', 'green', 'cyan', 'blue', 'magenta', 'any']
 _IntersectionDir = Literal['left', 'right', 'forward', 'uturn']
 _Note            = Literal['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 _Clip            = Literal['mute', 'beep', 'beep2', 'beep3', 'beep_repeat', 'beep_random',
@@ -99,7 +98,9 @@ class Turtle(Robot):
 
     # ── Robot-specific constants ──────────────────────────────────────────────
     _SPEED = 50
-    _VAL_TO_SPEED = 1
+    _SPEED_UNSET = -128
+
+    # _VAL_TO_SPEED = 1
     _CM_TO_PULSE = 106.8
     _PARAM_TURN_LEFT = -15
     _PARAM_TURN_RIGHT = -7
@@ -115,8 +116,7 @@ class Turtle(Robot):
     _VALID_PIVOT_DIRS           = get_args(_PivotDir)
     _VALID_CIRCLE_DIRS          = get_args(_CircleDir)
     _VALID_TRACE_LINE           = get_args(_TraceLine)
-    _VALID_UNTIL_LINE           = get_args(_UntilLine)
-    _VALID_UNTIL_COLOR          = get_args(_UntilColor)
+    _VALID_TRACE_COLOR          = get_args(_TraceColor)
     _VALID_INTERSECTION_DIRS    = get_args(_IntersectionDir)
     _VALID_NOTES                = {n: i for i, n in enumerate(get_args(_Note))}
     _VALID_CLIPS                = {
@@ -253,12 +253,12 @@ class Turtle(Robot):
             self._wrote_wheel = None
 
     # ── Internal helpers ──────────────────────────────────────────────────────
-    
     @staticmethod
     def _get_speed(value=None):
-        if value is None:
-            return Turtle._SPEED
-        return value * Turtle._VAL_TO_SPEED
+        return Turtle._SPEED if value is None else value
+        # if value is None:
+        #     return Turtle._SPEED
+        # return value * Turtle._VAL_TO_SPEED
 
     @staticmethod
     def _get_distance(value, unit='cm'):
@@ -271,8 +271,8 @@ class Turtle(Robot):
         bounded = self.read(Turtle.WHEEL_MOVE) != 0
         self._begin_speed()
         self.write(Turtle.WHEEL_MOVE, 0)
-        self.write(Turtle.LEFT_WHEEL, -128 if bounded else 0)
-        self.write(Turtle.RIGHT_WHEEL, -128 if bounded else 0)
+        self.write(Turtle.LEFT_WHEEL, Turtle._SPEED_UNSET if bounded else 0)
+        self.write(Turtle.RIGHT_WHEEL, Turtle._SPEED_UNSET if bounded else 0)
         self._mark_speed()
 
     def _stop_sound(self):
@@ -281,7 +281,6 @@ class Turtle(Robot):
                 self.write(dev, 0)
 
     # ── Geometry helpers ─────────────────────────────────────────────────────
-
     @staticmethod
     def _calc_deg_to_pulse(degree, side):
         param = Turtle._PARAM_TURN_LEFT if side == 'left' else Turtle._PARAM_TURN_RIGHT
@@ -303,69 +302,6 @@ class Turtle(Robot):
         p = Turtle._PARAM_INNER_VELOCITY
         return degree * (1570 + param) * (radius + p) / 360 / p
 
-    # ── Turn / Pivot impl ─────────────────────────────────────────────────────
-    def _turn_degree_left(self, degree):
-        if self.read(Turtle.WHEEL_MOVE) != 0:
-            self.write(Turtle.WHEEL_MOVE, 0)
-        self._begin_speed()
-        speed = Turtle._SPEED
-        self.write(Turtle.LEFT_WHEEL, -speed)
-        self.write(Turtle.RIGHT_WHEEL, speed)
-        self._mark_speed()
-        self.write(Turtle.WHEEL_MOVE, self._calc_deg_to_pulse(degree, 'left'))
-        Runner.wait_until(self._evaluate_wheel_state)
-        self._restore_speed()
-
-    def _turn_degree_right(self, degree):
-        if self.read(Turtle.WHEEL_MOVE) != 0:
-            self.write(Turtle.WHEEL_MOVE, 0)
-        self._begin_speed()
-        speed = Turtle._SPEED
-        self.write(Turtle.LEFT_WHEEL, speed)
-        self.write(Turtle.RIGHT_WHEEL, -speed)
-        self._mark_speed()
-        self.write(Turtle.WHEEL_MOVE, self._calc_deg_to_pulse(degree, 'right'))
-        Runner.wait_until(self._evaluate_wheel_state)
-        self._restore_speed()
-
-    def _pivot(self, base, direction, degree):
-        if self.read(Turtle.WHEEL_MOVE) != 0:
-            self.write(Turtle.WHEEL_MOVE, 0)
-        side = base.split('_')[0]
-        self._begin_speed()
-        speed = Turtle._SPEED
-        signed = speed if direction == 'forward' else -speed
-        if side == 'left':
-            self.write(Turtle.LEFT_WHEEL, 0)
-            self.write(Turtle.RIGHT_WHEEL, signed)
-        else:
-            self.write(Turtle.LEFT_WHEEL, signed)
-            self.write(Turtle.RIGHT_WHEEL, 0)
-        self._mark_speed()
-        self.write(Turtle.WHEEL_MOVE, self._calc_pivot_to_pulse(degree, side))
-        Runner.wait_until(self._evaluate_wheel_state)
-        self._restore_speed()
-
-    def _pivot_circle(self, direction, radius_pulse, degree):
-        if self.read(Turtle.WHEEL_MOVE) != 0:
-            self.write(Turtle.WHEEL_MOVE, 0)
-        parts = direction.split('_')
-        side, fwd = parts[0], parts[1]
-        self._begin_speed()
-        speed = Turtle._SPEED if fwd == 'forward' else -Turtle._SPEED
-        radius = radius_pulse / Turtle._CM_TO_PULSE
-        inner = self._calc_inner_velocity(speed, radius)
-        if side == 'left':
-            self.write(Turtle.LEFT_WHEEL, inner)
-            self.write(Turtle.RIGHT_WHEEL, speed)
-        else:
-            self.write(Turtle.LEFT_WHEEL, speed)
-            self.write(Turtle.RIGHT_WHEEL, inner)
-        self._mark_speed()
-        self.write(Turtle.WHEEL_MOVE, self._calc_circle_to_pulse(degree, radius, side))
-        Runner.wait_until(self._evaluate_wheel_state)
-        self._restore_speed()
-
     # ── Move ──────────────────────────────────────────────────────────────────
     def set_wheel_speed(self, unit: _WheelUnit, speed: Union[int, float]):
         if unit not in Turtle._VALID_WHEEL_UNITS:
@@ -380,27 +316,28 @@ class Turtle(Robot):
             self.write(Turtle.RIGHT_WHEEL, self._get_speed(speed))
 
     def _move_distance_impl(self, data, unit):
-        # 거리 0 은 장치에서 '거리 제한 없음' 을 뜻해 무한 주행이 된다. 이동 없음으로 처리.
-        if data == 0: return
+        # 거리 0(펄스) 는 장치에서 '거리 제한 없음' 을 뜻해 무한 주행이 된다. 이동 없음으로 처리.
+        move = round(self._get_distance(abs(data), unit))
+        if move == 0: return
+
         self._begin_speed()
         cur_l = self.read(Turtle.LEFT_WHEEL)
         cur_r = self.read(Turtle.RIGHT_WHEEL)
-        base_l = Turtle._SPEED if cur_l == -128 else cur_l
-        base_r = Turtle._SPEED if cur_r == -128 else cur_r
+        base_l = Turtle._SPEED if cur_l == Turtle._SPEED_UNSET else cur_l
+        base_r = Turtle._SPEED if cur_r == Turtle._SPEED_UNSET else cur_r
         # 양쪽 다 0 이면 완료 이벤트가 오지 않아 무한 대기가 된다 → 기본 속도로.
         if base_l == 0 and base_r == 0:
             base_l = base_r = Turtle._SPEED
-        # 진행 방향은 거리 부호가 결정한다.
-        # 좌우 속도의 합이 진행 성분이므로 그 부호만 거리 부호에 맞추고,
-        # 좌우 차등(곡선 주행·제자리 회전) 패턴은 그대로 유지한다.
-        total = base_l + base_r
-        flip = (total > 0) != (data > 0) if total != 0 else data < 0
-        if flip:
+        # 진행 방향 = 속도 부호 x 거리 부호.
+        #   +속도 +거리 -> 전진 / -속도 +거리 -> 후진
+        #   +속도 -거리 -> 후진 / -속도 -거리 -> 전진
+        # 좌우 차등(곡선 주행·제자리 회전) 패턴은 그대로 유지된다
+        if data < 0:
             base_l, base_r = -base_l, -base_r
-        self.write(Turtle.LEFT_WHEEL, base_l if data > 0 else -base_l)
-        self.write(Turtle.RIGHT_WHEEL, base_r if data > 0 else -base_r)
+        self.write(Turtle.LEFT_WHEEL, base_l)
+        self.write(Turtle.RIGHT_WHEEL, base_r)
         self._mark_speed()
-        self.write(Turtle.WHEEL_MOVE, self._get_distance(abs(data), unit))
+        self.write(Turtle.WHEEL_MOVE, move)
         Runner.wait_until(self._evaluate_wheel_state)
         self._restore_speed()
 
@@ -413,9 +350,9 @@ class Turtle(Robot):
 
     def _move_time_impl(self, seconds):
         self._begin_speed()
-        if self.read(Turtle.LEFT_WHEEL) == -128:
+        if self.read(Turtle.LEFT_WHEEL) == Turtle._SPEED_UNSET:
             self.write(Turtle.LEFT_WHEEL, Turtle._SPEED)
-        if self.read(Turtle.RIGHT_WHEEL) == -128:
+        if self.read(Turtle.RIGHT_WHEEL) == Turtle._SPEED_UNSET:
             self.write(Turtle.RIGHT_WHEEL, Turtle._SPEED)
         self._mark_speed()
         Runner.wait(seconds)
@@ -427,13 +364,32 @@ class Turtle(Robot):
             return _err(Turtle, 'move_time', 'data', data, 'int | float')
         Runner.dispatch(lambda: self._move_time_impl(data), wait)
 
+    def _turn_degree_impl(self, degree, direction):
+        side = direction
+        if degree < 0:  # 음수 각도 = 반대 방향 회전
+            side = 'right' if direction == 'left' else 'left'
+
+        # 보정값이 방향별로 다르므로 뒤집힌 side 로 계산해야 한다.
+        move = round(self._calc_deg_to_pulse(abs(degree), side))
+        if move == 0: return
+
+        sign = -1 if side == 'left' else 1
+
+        self._begin_speed()
+        speed = Turtle._SPEED
+        self.write(Turtle.LEFT_WHEEL, speed * sign)
+        self.write(Turtle.RIGHT_WHEEL, -speed * sign)
+        self._mark_speed()
+        self.write(Turtle.WHEEL_MOVE, move)
+        Runner.wait_until(self._evaluate_wheel_state)
+        self._restore_speed()
+
     def turn_degree(self, direction: _TurnDir, data: Union[int, float], wait: bool = True):
         if direction not in Turtle._VALID_TURN_DIRS:
             return _err(Turtle, 'turn_degree', 'direction', direction, Turtle._VALID_TURN_DIRS)
         if not isinstance(data, (int, float)):
             return _err(Turtle, 'turn_degree', 'data', data, 'int | float')
-        impl = self._turn_degree_left if direction == 'left' else self._turn_degree_right
-        Runner.dispatch(lambda: impl(data), wait)
+        Runner.dispatch(lambda: self._turn_degree_impl(data, direction), wait)
 
     def change_wheel_speed(self, unit: _WheelUnit, speed: Union[int, float]):
         if unit not in Turtle._VALID_WHEEL_UNITS:
@@ -451,9 +407,65 @@ class Turtle(Robot):
         self._stop_move()
 
     def wheel_moving(self) -> bool:
-        return self.read(Turtle.LEFT_WHEEL) != 0 or self.read(Turtle.RIGHT_WHEEL) != 0
+        return (self.read(Turtle.LEFT_WHEEL) not in (0, Turtle._SPEED_UNSET) 
+                or self.read(Turtle.RIGHT_WHEEL) not in (0, Turtle._SPEED_UNSET))
 
     # ── Pivot ─────────────────────────────────────────────────────────────────
+    def _pivot_impl(self, base, direction, degree):
+        side = base.split('_')[0]
+
+        # 0 펄스는 장치에서 '거리 제한 없음' 을 뜻해 무한 회전이 된다. 이동 없음으로 처리.
+        # 보정값은 회전 방향이 아니라 축이 되는 바퀴(side) 로 정해지므로 그대로 사용한다.
+        move = round(self._calc_pivot_to_pulse(abs(degree), side))
+        if move <= 0: return
+
+        # 음수 각도 = 같은 축에서 반대 방향 회전. 축은 그대로 두고 전/후진만 뒤집는다.
+        if degree < 0:
+            direction = 'backward' if direction == 'forward' else 'forward'
+
+        self._begin_speed()
+        speed = Turtle._SPEED
+        signed = speed if direction == 'forward' else -speed
+        if side == 'left':
+            self.write(Turtle.LEFT_WHEEL, 0)
+            self.write(Turtle.RIGHT_WHEEL, signed)
+        else:
+            self.write(Turtle.LEFT_WHEEL, signed)
+            self.write(Turtle.RIGHT_WHEEL, 0)
+        self._mark_speed()
+        self.write(Turtle.WHEEL_MOVE, move)
+        Runner.wait_until(self._evaluate_wheel_state)
+        self._restore_speed()
+
+    def _pivot_circle_impl(self, direction, radius_pulse, degree):
+        parts = direction.split('_')
+        side, forward = parts[0], parts[1]
+        radius = radius_pulse / Turtle._CM_TO_PULSE
+
+        # 0 펄스는 장치에서 '거리 제한 없음' 을 뜻해 무한 회전이 된다. 이동 없음으로 처리.
+        # 보정값은 원이 휘는 쪽(side) 으로 정해지고 음수 각도에서도 원 자체는 같으므로 유지한다.
+        # 반지름이 음수면 결과도 음수가 되어 하한 0 으로 클램프되므로 <= 0 으로 함께 막는다.
+        move = round(self._calc_circle_to_pulse(abs(degree), radius, side))
+        if move <= 0: return
+        
+        # 음수 각도 = 같은 원을 반대로 주행. 원은 그대로 두고 전/후진만 뒤집는다.
+        if degree < 0:
+            forward = 'backward' if forward == 'forward' else 'forward'
+
+        self._begin_speed()
+        speed = Turtle._SPEED if forward == 'forward' else -Turtle._SPEED
+        inner = self._calc_inner_velocity(speed, radius)
+        if side == 'left':
+            self.write(Turtle.LEFT_WHEEL, inner)
+            self.write(Turtle.RIGHT_WHEEL, speed)
+        else:
+            self.write(Turtle.LEFT_WHEEL, speed)
+            self.write(Turtle.RIGHT_WHEEL, inner)
+        self._mark_speed()
+        self.write(Turtle.WHEEL_MOVE, move)
+        Runner.wait_until(self._evaluate_wheel_state)
+        self._restore_speed()
+    
     def pivot(self, base: _PivotBase, direction: _PivotDir, degree: Union[int, float], wait: bool = True):
         if base not in Turtle._VALID_PIVOT_BASES:
             return _err(Turtle, 'pivot', 'base', base, Turtle._VALID_PIVOT_BASES)
@@ -461,7 +473,7 @@ class Turtle(Robot):
             return _err(Turtle, 'pivot', 'direction', direction, Turtle._VALID_PIVOT_DIRS)
         if not isinstance(degree, (int, float)):
             return _err(Turtle, 'pivot', 'degree', degree, 'int | float')
-        Runner.dispatch(lambda: self._pivot(base, direction, degree), wait)
+        Runner.dispatch(lambda: self._pivot_impl(base, direction, degree), wait)
 
     def pivot_circle(self, direction: _CircleDir, degree: Union[int, float], radius: Union[int, float], unit: _DistUnit = 'cm', wait: bool = True):
         if direction not in Turtle._VALID_CIRCLE_DIRS:
@@ -470,9 +482,12 @@ class Turtle(Robot):
             return _err(Turtle, 'pivot_circle', 'degree', degree, 'int | float')
         if not isinstance(radius, (int, float)):
             return _err(Turtle, 'pivot_circle', 'radius', radius, 'int | float')
+        # 음수 반지름은 기하 계산에서 0 으로 나누기 / 음수 펄스를 만든다.
+        if radius < 0:
+            return _err(Turtle, 'pivot_circle', 'radius', radius, 'int | float >= 0')
         if unit not in Turtle._VALID_DIST_UNITS:
             return _err(Turtle, 'pivot_circle', 'unit', unit, Turtle._VALID_DIST_UNITS)
-        Runner.dispatch(lambda: self._pivot_circle(direction, self._get_distance(radius, unit), degree), wait)
+        Runner.dispatch(lambda: self._pivot_circle_impl(direction, self._get_distance(radius, unit), degree), wait)
 
     # ── Trace ─────────────────────────────────────────────────────────────────
     def trace_line(self, line: _TraceLine = 'black'):
@@ -488,11 +503,11 @@ class Turtle(Robot):
         self.write(Turtle.LINE_TRACER_MODE, wire)
         Runner.wait_until(self._evaluate_line_tracer)
 
-    def trace_line_until_color(self, line: _UntilLine, color: _UntilColor, wait: bool = True):
-        if line not in Turtle._VALID_UNTIL_LINE:
-            return _err(Turtle, 'trace_line_until_color', 'line', line, Turtle._VALID_UNTIL_LINE)
-        if color not in Turtle._VALID_UNTIL_COLOR:
-            return _err(Turtle, 'trace_line_until_color', 'color', color, Turtle._VALID_UNTIL_COLOR)
+    def trace_line_until_color(self, line: _TraceLine, color: _TraceColor, wait: bool = True):
+        if line not in Turtle._VALID_TRACE_LINE:
+            return _err(Turtle, 'trace_line_until_color', 'line', line, Turtle._VALID_TRACE_LINE)
+        if color not in Turtle._VALID_TRACE_COLOR:
+            return _err(Turtle, 'trace_line_until_color', 'color', color, Turtle._VALID_TRACE_COLOR)
         wire = Turtle._TRACE_LINE_COLOR_WIRE.get((line, color))
         if wire is None:
             return _err(Turtle, 'trace_line_until_color', '(line, color)', (line, color), '사용할 수 없는 조합')
@@ -587,7 +602,7 @@ class Turtle(Robot):
         if unit not in Turtle._VALID_SENSOR_SIDES:
             return _err(Turtle, 'wheel_speed', 'unit', unit, Turtle._VALID_SENSOR_SIDES)
         value = self.read(Turtle.LEFT_WHEEL if unit == 'left' else Turtle.RIGHT_WHEEL)
-        return 0 if value == -128 else value
+        return 0 if value == Turtle._SPEED_UNSET else value
 
     def floor(self) -> Union[int, float]:
         return self.read(Turtle.FLOOR)

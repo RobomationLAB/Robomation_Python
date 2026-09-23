@@ -114,7 +114,9 @@ class HamsterS(Robot):
 
     # ── Robot-specific constants (from CONST.HAMSTER_S in player_codes.js) ────
     _SPEED = 30
-    _VAL_TO_SPEED = 1
+    _SPEED_UNSET = -128
+
+    # _VAL_TO_SPEED = 1
     _CM_TO_PULSE = 138.2666
     _DEG_TO_PULSE = 4.039
     _WHEEL_ROTATION_TO_PULSE = 2.46032
@@ -288,12 +290,12 @@ class HamsterS(Robot):
             self._wrote_wheel = None
 
     # ── Internal helpers ──────────────────────────────────────────────────────
-
     @staticmethod
     def _get_speed(value=None):
-        if value is None:
-            return HamsterS._SPEED
-        return value * HamsterS._VAL_TO_SPEED
+        return HamsterS._SPEED if value is None else value
+        # if value is None:
+        #     return HamsterS._SPEED
+        # return value * HamsterS._VAL_TO_SPEED
 
     @staticmethod
     def _get_distance(value, unit='cm'):
@@ -306,8 +308,8 @@ class HamsterS(Robot):
         bounded = self.read(HamsterS.WHEEL_MOVE) != 0
         self._begin_speed()
         self.write(HamsterS.WHEEL_MOVE, 0)
-        self.write(HamsterS.LEFT_WHEEL, -128 if bounded else 0)
-        self.write(HamsterS.RIGHT_WHEEL, -128 if bounded else 0)
+        self.write(HamsterS.LEFT_WHEEL, HamsterS._SPEED_UNSET if bounded else 0)
+        self.write(HamsterS.RIGHT_WHEEL, HamsterS._SPEED_UNSET if bounded else 0)
         self._mark_speed()
 
     def _stop_sound(self):
@@ -329,33 +331,114 @@ class HamsterS(Robot):
         option = 2.3008 if same_side else HamsterS._WHEEL_ROTATION_TO_PULSE
         return degree * (option * radius + 4.234)
 
-    def _turn_degree_left(self, degree):
-        # 항상 default speed 로 회전. 사용자가 set 한 wheel speed 는 begin/restore 로 보존만.
+    # ── Move ──────────────────────────────────────────────────────────────────
+    def set_wheel_speed(self, unit: _WheelUnit, speed: Union[int, float]):
+        if not isinstance(unit, str):
+            return _err(HamsterS, 'set_wheel_speed', 'unit', unit, 'str')
+        if unit not in HamsterS._VALID_WHEEL_UNITS:
+            return _err(HamsterS, 'set_wheel_speed', 'unit', unit, HamsterS._VALID_WHEEL_UNITS)
+        if not isinstance(speed, (int, float)):
+            return _err(HamsterS, 'set_wheel_speed', 'speed', speed, 'int | float')
         if self.read(HamsterS.WHEEL_MOVE) != 0:
             self.write(HamsterS.WHEEL_MOVE, 0)
+        if unit in ('both', 'left'):
+            self.write(HamsterS.LEFT_WHEEL, self._get_speed(speed))
+        if unit in ('both', 'right'):
+            self.write(HamsterS.RIGHT_WHEEL, self._get_speed(speed))
+
+    def _move_distance_impl(self, data, unit):
+        # 거리 0 은 장치에서 '거리 제한 없음' 을 뜻해 무한 주행이 된다. 이동 없음으로 처리.
+        move = round(self._get_distance(abs(data), unit))
+        if move == 0: return
+
         self._begin_speed()
-        speed = HamsterS._SPEED
-        self.write(HamsterS.LEFT_WHEEL, -speed)
-        self.write(HamsterS.RIGHT_WHEEL, speed)
+        cur_l = self.read(HamsterS.LEFT_WHEEL)
+        cur_r = self.read(HamsterS.RIGHT_WHEEL)
+        base_l = HamsterS._SPEED if cur_l == HamsterS._SPEED_UNSET else cur_l
+        base_r = HamsterS._SPEED if cur_r == HamsterS._SPEED_UNSET else cur_r
+        # 양쪽 다 0 이면 완료 이벤트가 오지 않아 무한 대기가 된다 → 기본 속도로.
+        if base_l == 0 and base_r == 0:
+            base_l = base_r = HamsterS._SPEED
+        # 진행 방향 = 속도 부호 x 거리 부호.
+        #   +속도 +거리 -> 전진 / -속도 +거리 -> 후진
+        #   +속도 -거리 -> 후진 / -속도 -거리 -> 전진
+        # 좌우 차등(곡선 주행·제자리 회전) 패턴은 그대로 유지된다
+        if data < 0:
+            base_l, base_r = -base_l, -base_r
+        self.write(HamsterS.LEFT_WHEEL, base_l)
+        self.write(HamsterS.RIGHT_WHEEL, base_r)
         self._mark_speed()
-        self.write(HamsterS.WHEEL_MOVE, degree * HamsterS._DEG_TO_PULSE)
+        self.write(HamsterS.WHEEL_MOVE, move)
         Runner.wait_until(self._evaluate_wheel_state)
         self._restore_speed()
 
-    def _turn_degree_right(self, degree):
-        if self.read(HamsterS.WHEEL_MOVE) != 0:
-            self.write(HamsterS.WHEEL_MOVE, 0)
+    def move_distance(self, data: Union[int, float], unit: _DistUnit = 'cm', wait: bool = True):
+        if not isinstance(data, (int, float)):
+            return _err(HamsterS, 'move_distance', 'data', data, 'int | float')
+        if unit not in HamsterS._VALID_DIST_UNITS:
+            return _err(HamsterS, 'move_distance', 'unit', unit, HamsterS._VALID_DIST_UNITS)
+        Runner.dispatch(lambda: self._move_distance_impl(data, unit), wait)
+
+    def _move_time_impl(self, seconds):
+        self._begin_speed()
+        if self.read(HamsterS.LEFT_WHEEL) == HamsterS._SPEED_UNSET:
+            self.write(HamsterS.LEFT_WHEEL, HamsterS._SPEED)
+        if self.read(HamsterS.RIGHT_WHEEL) == HamsterS._SPEED_UNSET:
+            self.write(HamsterS.RIGHT_WHEEL, HamsterS._SPEED)
+        self._mark_speed()
+        Runner.wait(seconds)
+        self._stop_move()
+
+    def move_time(self, data: Union[int, float], wait: bool = True):
+        if not isinstance(data, (int, float)):
+            return _err(HamsterS, 'move_time', 'data', data, 'int | float')
+        Runner.dispatch(lambda: self._move_time_impl(data), wait)
+
+    def _turn_degree_impl(self, degree, direction):
+        # 0 펄스는 장치에서 '거리 제한 없음' 을 뜻해 무한 회전이 된다. 이동 없음으로 처리.
+        move = round(abs(degree) * HamsterS._DEG_TO_PULSE)
+        if move == 0: return
+
+        sign = -1 if direction == 'left' else 1
+        if degree < 0: sign = -sign      # 음수 각도 = 반대 방향 회전
+
         self._begin_speed()
         speed = HamsterS._SPEED
-        self.write(HamsterS.LEFT_WHEEL, speed)
-        self.write(HamsterS.RIGHT_WHEEL, -speed)
+        self.write(HamsterS.LEFT_WHEEL, speed * sign)
+        self.write(HamsterS.RIGHT_WHEEL, -speed * sign)
         self._mark_speed()
-        self.write(HamsterS.WHEEL_MOVE, degree * HamsterS._DEG_TO_PULSE)
+        self.write(HamsterS.WHEEL_MOVE, move)
         Runner.wait_until(self._evaluate_wheel_state)
         self._restore_speed()
 
-    # ── Grid (floor-sensor line-tracking until both sensors < 20, then 1.3 cm push) ──
+    def turn_degree(self, direction: _TurnDir, data: Union[int, float], wait: bool = True):
+        if not isinstance(data, (int, float)):
+            return _err(HamsterS, 'turn_degree', 'data', data, 'int | float')
+        if direction not in HamsterS._VALID_TURN_DIRS:
+            return _err(HamsterS, 'turn_degree', 'direction', direction, HamsterS._VALID_TURN_DIRS)
+        Runner.dispatch(lambda: self._turn_degree_impl(data, direction), wait)
 
+    def change_wheel_speed(self, unit: _WheelUnit, speed: Union[int, float]):
+        if not isinstance(unit, str):
+            return _err(HamsterS, 'change_wheel_speed', 'unit', unit, 'str')
+        if unit not in HamsterS._VALID_WHEEL_UNITS:
+            return _err(HamsterS, 'change_wheel_speed', 'unit', unit, HamsterS._VALID_WHEEL_UNITS)
+        if not isinstance(speed, (int, float)):
+            return _err(HamsterS, 'change_wheel_speed', 'speed', speed, 'int | float')
+        if self.read(HamsterS.WHEEL_MOVE) != 0:
+            self.write(HamsterS.WHEEL_MOVE, 0)
+        if unit in ('both', 'left'):
+            self.write(HamsterS.LEFT_WHEEL, self.read(HamsterS.LEFT_WHEEL) + self._get_speed(speed))
+        if unit in ('both', 'right'):
+            self.write(HamsterS.RIGHT_WHEEL, self.read(HamsterS.RIGHT_WHEEL) + self._get_speed(speed))
+
+    def stop(self):
+        self._stop_move()
+
+    def wheel_moving(self) -> bool:
+        return self.read(HamsterS.WHEEL_MOVING)
+
+    # ── Grid ──────────────────────────────────────────────────────────────────
     def _grid_move_forward(self):
         if self.read(HamsterS.WHEEL_MOVE) != 0:
             self.write(HamsterS.WHEEL_MOVE, 0)
@@ -380,34 +463,42 @@ class HamsterS(Robot):
         # Final push: 1.3 cm forward to center on the intersection.
         self.write(HamsterS.LEFT_WHEEL, 45)
         self.write(HamsterS.RIGHT_WHEEL, 45)
-        self.write(HamsterS.WHEEL_MOVE, self._get_distance(1.3, 'cm'))
+        self.write(HamsterS.WHEEL_MOVE, round(self._get_distance(1.3, 'cm')))
         Runner.wait_until(self._evaluate_wheel_state)
 
-    def _grid_turn_left(self):
-        if self.read(HamsterS.WHEEL_MOVE) != 0:
-            self.write(HamsterS.WHEEL_MOVE, 0)
+    def _grid_turn_impl(self, direction):
         self._begin_speed()   # snapshot only
-        self.write(HamsterS.LEFT_WHEEL, -45)
-        self.write(HamsterS.RIGHT_WHEEL, 45)
-        self.write(HamsterS.WHEEL_MOVE, self._get_distance(2.6, 'cm'))
+        sign = -1 if direction == 'left' else 1
+        self.write(HamsterS.LEFT_WHEEL, 45 * sign)
+        self.write(HamsterS.RIGHT_WHEEL, -45 * sign)
+        self.write(HamsterS.WHEEL_MOVE, round(self._get_distance(2.6, 'cm')))
         Runner.wait_until(self._evaluate_wheel_state)
 
-    def _grid_turn_right(self):
-        if self.read(HamsterS.WHEEL_MOVE) != 0:
-            self.write(HamsterS.WHEEL_MOVE, 0)
-        self._begin_speed()   # snapshot only
-        self.write(HamsterS.LEFT_WHEEL, 45)
-        self.write(HamsterS.RIGHT_WHEEL, -45)
-        self.write(HamsterS.WHEEL_MOVE, self._get_distance(2.6, 'cm'))
-        Runner.wait_until(self._evaluate_wheel_state)
+    def grid_move(self, wait: bool = True):
+        Runner.dispatch(self._grid_move_forward, wait)
+
+    def grid_turn(self, direction: _GridDir, wait: bool = True):
+        if direction not in HamsterS._VALID_GRID_DIRS:
+            return _err(HamsterS, 'grid_turn', 'direction', direction, HamsterS._VALID_GRID_DIRS)
+        Runner.dispatch(lambda: self._grid_turn_impl(direction), wait)
 
     # ── Pivot ────────────────────────────────────────────────────────────────
+    def _pivot_impl(self, base, direction, degree):
+        side, mode = base.split('_')  # 'left'/'right', 'pen'/'wheel'
 
-    def _pivot(self, base, direction, degree):
+        # 0 펄스는 장치에서 '거리 제한 없음' 을 뜻해 무한 회전이 된다. 이동 없음으로 처리.
+        # 변환 결과를 검사하므로 1펄스 미만이 버림으로 0 이 되는 경우까지 함께 막는다.
+        if mode == 'pen':
+            move = round(self._calc_circle_to_pulse(abs(degree), 0, False))
+        else:  # 'wheel'
+            move = round(abs(degree) * HamsterS._DEG_TO_PULSE_PIVOT)
+        if move <= 0: return
+
+        # 음수 각도 = 같은 축에서 반대 방향 회전. 축(side)은 그대로 두고 전/후진만 뒤집는다.
+        if degree < 0:
+            direction = 'backward' if direction == 'forward' else 'forward'
+
         # 항상 default speed 사용. 사용자 wheel speed 는 begin/restore 로 보존만.
-        if self.read(HamsterS.WHEEL_MOVE) != 0:
-            self.write(HamsterS.WHEEL_MOVE, 0)
-        side, mode = base.split('_')                 # 'left'/'right', 'pen'/'wheel'
         self._begin_speed()
         speed = HamsterS._SPEED
         signed = speed if direction == 'forward' else -speed
@@ -419,165 +510,76 @@ class HamsterS(Robot):
             else:
                 self.write(HamsterS.LEFT_WHEEL, signed)
                 self.write(HamsterS.RIGHT_WHEEL, inner)
-            self.write(HamsterS.WHEEL_MOVE, self._calc_circle_to_pulse(degree, 0, False))
-        else:                                         # 'wheel'
+        else:  # 'wheel'
             if side == 'left':
                 self.write(HamsterS.LEFT_WHEEL, 0)
                 self.write(HamsterS.RIGHT_WHEEL, signed)
             else:
                 self.write(HamsterS.LEFT_WHEEL, signed)
                 self.write(HamsterS.RIGHT_WHEEL, 0)
-            self.write(HamsterS.WHEEL_MOVE, degree * HamsterS._DEG_TO_PULSE_PIVOT)
         self._mark_speed()
+        self.write(HamsterS.WHEEL_MOVE, move)
         Runner.wait_until(self._evaluate_wheel_state)
         self._restore_speed()
 
-    def _pivot_circle(self, base, direction, radius, degree):
-        # 항상 default speed 사용.
-        if self.read(HamsterS.WHEEL_MOVE) != 0:
-            self.write(HamsterS.WHEEL_MOVE, 0)
+    def _pivot_circle_impl(self, base, direction, radius, degree):
         pen = base.split('_')[0]                          # 'left' / 'right'
         turn_dir = direction.split('_')[0]                # 'left' / 'right'
         forward = direction.split('_')[1] == 'forward'
-        self._begin_speed()
+        # 음수 각도 = 같은 원을 반대로 주행. 원(pen·turn_dir)은 그대로 두고 전/후진만 뒤집는다.
+        if degree < 0:
+            forward = not forward
         speed = HamsterS._SPEED if forward else -HamsterS._SPEED
         radius_cm = radius / HamsterS._CM_TO_PULSE
         pen_dist = HamsterS._PEN_CENTER_DISTANCE
 
+        # 회전 반경과 좌우 속도만 먼저 정한다. 장치 쓰기는 가드를 통과한 뒤에 한다.
         if pen == 'left':
             if turn_dir == 'left':                        # left pen + left turn (same side)
+                same_side = True
                 r = radius_cm + pen_dist
-                self.write(HamsterS.LEFT_WHEEL, self._calc_inner_velocity(speed, r))
-                self.write(HamsterS.RIGHT_WHEEL, speed)
-                self.write(HamsterS.WHEEL_MOVE, self._calc_circle_to_pulse(degree, r, True))
-            else:                                          # left pen + right turn (different side)
+                wheel_l = self._calc_inner_velocity(speed, r)
+                wheel_r = speed
+            else:                                         # left pen + right turn (different side)
+                same_side = False
                 if radius_cm >= pen_dist:
                     r = radius_cm - pen_dist
-                    self.write(HamsterS.LEFT_WHEEL, speed)
-                    self.write(HamsterS.RIGHT_WHEEL, self._calc_inner_velocity(speed, r))
+                    wheel_l = speed
+                    wheel_r = self._calc_inner_velocity(speed, r)
                 else:
                     r = (radius_cm - pen_dist) * -1
-                    self.write(HamsterS.LEFT_WHEEL, self._calc_inner_velocity(speed, r) * -1)
-                    self.write(HamsterS.RIGHT_WHEEL, speed * -1)
-                self.write(HamsterS.WHEEL_MOVE, self._calc_circle_to_pulse(degree, r, False))
-        else:                                              # pen == 'right'
+                    wheel_l = self._calc_inner_velocity(speed, r) * -1
+                    wheel_r = speed * -1
+        else:                                             # pen == 'right'
             if turn_dir == 'left':                        # right pen + left turn (different side)
+                same_side = False
                 if radius_cm >= pen_dist:
                     r = radius_cm - pen_dist
-                    self.write(HamsterS.LEFT_WHEEL, self._calc_inner_velocity(speed, r))
-                    self.write(HamsterS.RIGHT_WHEEL, speed)
+                    wheel_l = self._calc_inner_velocity(speed, r)
+                    wheel_r = speed
                 else:
                     r = (radius_cm - pen_dist) * -1
-                    self.write(HamsterS.LEFT_WHEEL, speed * -1)
-                    self.write(HamsterS.RIGHT_WHEEL, self._calc_inner_velocity(speed, r) * -1)
-                self.write(HamsterS.WHEEL_MOVE, self._calc_circle_to_pulse(degree, r, False))
-            else:                                          # right pen + right turn (same side)
+                    wheel_l = speed * -1
+                    wheel_r = self._calc_inner_velocity(speed, r) * -1
+            else:                                         # right pen + right turn (same side)
+                same_side = True
                 r = radius_cm + pen_dist
-                self.write(HamsterS.LEFT_WHEEL, speed)
-                self.write(HamsterS.RIGHT_WHEEL, self._calc_inner_velocity(speed, r))
-                self.write(HamsterS.WHEEL_MOVE, self._calc_circle_to_pulse(degree, r, True))
+                wheel_l = speed
+                wheel_r = self._calc_inner_velocity(speed, r)
+
+        # 0 펄스는 장치에서 '거리 제한 없음' 을 뜻해 무한 회전이 된다. 이동 없음으로 처리.
+        # 서브펄스와, r 이 음수가 되는 음수 반지름(결과가 음수 -> 하한 0 클램프)까지 함께 막는다.
+        move = round(self._calc_circle_to_pulse(abs(degree), r, same_side))
+        if move <= 0: return
+
+        # 항상 default speed 사용.
+        self._begin_speed()
+        self.write(HamsterS.LEFT_WHEEL, wheel_l)
+        self.write(HamsterS.RIGHT_WHEEL, wheel_r)
         self._mark_speed()
+        self.write(HamsterS.WHEEL_MOVE, move)
         Runner.wait_until(self._evaluate_wheel_state)
         self._restore_speed()
-
-    # ── Move ──────────────────────────────────────────────────────────────────
-
-    def set_wheel_speed(self, unit: _WheelUnit, speed: Union[int, float]):
-        if not isinstance(unit, str):
-            return _err(HamsterS, 'set_wheel_speed', 'unit', unit, 'str')
-        if unit not in HamsterS._VALID_WHEEL_UNITS:
-            return _err(HamsterS, 'set_wheel_speed', 'unit', unit, HamsterS._VALID_WHEEL_UNITS)
-        if not isinstance(speed, (int, float)):
-            return _err(HamsterS, 'set_wheel_speed', 'speed', speed, 'int | float')
-        if self.read(HamsterS.WHEEL_MOVE) != 0:
-            self.write(HamsterS.WHEEL_MOVE, 0)
-        if unit in ('both', 'left'):
-            self.write(HamsterS.LEFT_WHEEL, self._get_speed(speed))
-        if unit in ('both', 'right'):
-            self.write(HamsterS.RIGHT_WHEEL, self._get_speed(speed))
-
-    def _move_distance_impl(self, data, unit):
-        # 거리 0 은 장치에서 '거리 제한 없음' 을 뜻해 무한 주행이 된다. 이동 없음으로 처리.
-        if data == 0: return
-        self._begin_speed()
-        # -128 (sentinel) → default, 아니면 사용자 값 그대로 (sign 은 data 부호로 결정)
-        cur_l = self.read(HamsterS.LEFT_WHEEL)
-        cur_r = self.read(HamsterS.RIGHT_WHEEL)
-        base_l = HamsterS._SPEED if cur_l == -128 else cur_l
-        base_r = HamsterS._SPEED if cur_r == -128 else cur_r
-        # 양쪽 다 0 이면 완료 이벤트가 오지 않아 무한 대기가 된다 → 기본 속도로.
-        if base_l == 0 and base_r == 0:
-            base_l = base_r = HamsterS._SPEED
-        # 진행 방향은 거리 부호가 결정한다.
-        # 좌우 속도의 합이 진행 성분이므로 그 부호만 거리 부호에 맞추고,
-        # 좌우 차등(곡선 주행·제자리 회전) 패턴은 그대로 유지한다.
-        self.write(HamsterS.LEFT_WHEEL, base_l if data > 0 else -base_l)
-        self.write(HamsterS.RIGHT_WHEEL, base_r if data > 0 else -base_r)
-        self._mark_speed()
-        self.write(HamsterS.WHEEL_MOVE, self._get_distance(abs(data), unit))
-        Runner.wait_until(self._evaluate_wheel_state)
-        self._restore_speed()
-
-    def move_distance(self, data: Union[int, float], unit: _DistUnit = 'cm', wait: bool = True):
-        if not isinstance(data, (int, float)):
-            return _err(HamsterS, 'move_distance', 'data', data, 'int | float')
-        if unit not in HamsterS._VALID_DIST_UNITS:
-            return _err(HamsterS, 'move_distance', 'unit', unit, HamsterS._VALID_DIST_UNITS)
-        Runner.dispatch(lambda: self._move_distance_impl(data, unit), wait)
-
-    def _move_time_impl(self, seconds):
-        self._begin_speed()
-        if self.read(HamsterS.LEFT_WHEEL) == -128:
-            self.write(HamsterS.LEFT_WHEEL, HamsterS._SPEED)
-        if self.read(HamsterS.RIGHT_WHEEL) == -128:
-            self.write(HamsterS.RIGHT_WHEEL, HamsterS._SPEED)
-        self._mark_speed()
-        Runner.wait(seconds)
-        self._stop_move()   # 자체 begin/mark 로 -128 sentinel 복원
-
-    def move_time(self, data: Union[int, float], wait: bool = True):
-        if not isinstance(data, (int, float)):
-            return _err(HamsterS, 'move_time', 'data', data, 'int | float')
-        Runner.dispatch(lambda: self._move_time_impl(data), wait)
-
-    def turn_degree(self, direction: _TurnDir, data: Union[int, float], wait: bool = True):
-        if not isinstance(data, (int, float)):
-            return _err(HamsterS, 'turn_degree', 'data', data, 'int | float')
-        if direction not in HamsterS._VALID_TURN_DIRS:
-            return _err(HamsterS, 'turn_degree', 'direction', direction, HamsterS._VALID_TURN_DIRS)
-        impl = self._turn_degree_left if direction == 'left' else self._turn_degree_right
-        Runner.dispatch(lambda: impl(data), wait)
-
-    def change_wheel_speed(self, unit: _WheelUnit, speed: Union[int, float]):
-        if not isinstance(unit, str):
-            return _err(HamsterS, 'change_wheel_speed', 'unit', unit, 'str')
-        if unit not in HamsterS._VALID_WHEEL_UNITS:
-            return _err(HamsterS, 'change_wheel_speed', 'unit', unit, HamsterS._VALID_WHEEL_UNITS)
-        if not isinstance(speed, (int, float)):
-            return _err(HamsterS, 'change_wheel_speed', 'speed', speed, 'int | float')
-        if self.read(HamsterS.WHEEL_MOVE) != 0:
-            self.write(HamsterS.WHEEL_MOVE, 0)
-        if unit in ('both', 'left'):
-            self.write(HamsterS.LEFT_WHEEL, self.read(HamsterS.LEFT_WHEEL) + self._get_speed(speed))
-        if unit in ('both', 'right'):
-            self.write(HamsterS.RIGHT_WHEEL, self.read(HamsterS.RIGHT_WHEEL) + self._get_speed(speed))
-
-    def stop(self):
-        self._stop_move()
-
-    def wheel_moving(self) -> bool:
-        return self.read(HamsterS.WHEEL_MOVING)
-
-    # ── Grid ──────────────────────────────────────────────────────────────────
-
-    def grid_move(self, wait: bool = True):
-        Runner.dispatch(self._grid_move_forward, wait)
-
-    def grid_turn(self, direction: _GridDir, wait: bool = True):
-        if direction not in HamsterS._VALID_GRID_DIRS:
-            return _err(HamsterS, 'grid_turn', 'direction', direction, HamsterS._VALID_GRID_DIRS)
-        impl = self._grid_turn_left if direction == 'left' else self._grid_turn_right
-        Runner.dispatch(impl, wait)
 
     def pivot(self, base: _PivotBase, direction: _PivotDir, degree: Union[int, float], wait: bool = True):
         if base not in HamsterS._VALID_PIVOT_BASES:
@@ -586,7 +588,7 @@ class HamsterS(Robot):
             return _err(HamsterS, 'pivot', 'direction', direction, HamsterS._VALID_PIVOT_DIRS)
         if not isinstance(degree, (int, float)):
             return _err(HamsterS, 'pivot', 'degree', degree, 'int | float')
-        Runner.dispatch(lambda: self._pivot(base, direction, degree), wait)
+        Runner.dispatch(lambda: self._pivot_impl(base, direction, degree), wait)
 
     def pivot_circle(self, base: _CircleBase, direction: _CircleDir, degree: Union[int, float], radius: Union[int, float], unit: _DistUnit = 'cm', wait: bool = True):
         if base not in HamsterS._VALID_CIRCLE_BASES:
@@ -597,12 +599,14 @@ class HamsterS(Robot):
             return _err(HamsterS, 'pivot_circle', 'degree', degree, 'int | float')
         if not isinstance(radius, (int, float)):
             return _err(HamsterS, 'pivot_circle', 'radius', radius, 'int | float')
+        # 음수 반지름은 기하 계산에서 0 으로 나누기 / 음수 펄스를 만든다.
+        if radius < 0:
+            return _err(HamsterS, 'pivot_circle', 'radius', radius, 'int | float >= 0')
         if unit not in HamsterS._VALID_DIST_UNITS:
             return _err(HamsterS, 'pivot_circle', 'unit', unit, HamsterS._VALID_DIST_UNITS)
-        Runner.dispatch(lambda: self._pivot_circle(base, direction, self._get_distance(radius, unit), degree), wait)
+        Runner.dispatch(lambda: self._pivot_circle_impl(base, direction, self._get_distance(radius, unit), degree), wait)
 
     # ── Trace ─────────────────────────────────────────────────────────────────
-
     def trace_line(self, floor: _Floor, line: _TraceLine = 'black'):
         if floor not in HamsterS._VALID_FLOOR:
             return _err(HamsterS, 'trace_line', 'floor', floor, HamsterS._VALID_FLOOR)
@@ -640,7 +644,6 @@ class HamsterS(Robot):
         self.write(HamsterS.LINE_TRACER_MODE, 0)
 
     # ── LED ───────────────────────────────────────────────────────────────────
-
     def set_led_color(self, unit: _LedUnit, r: Union[_Color, int, float, list, tuple], g: Union[int, None] = None, b: Union[int, None] = None):
         if unit not in HamsterS._VALID_LED_UNITS:
             return _err(HamsterS, 'set_led_color', 'unit', unit, HamsterS._VALID_LED_UNITS)
@@ -688,7 +691,6 @@ class HamsterS(Robot):
             self.write(HamsterS.RIGHT_RGB, [0, 0, 0])
 
     # ── Sound ─────────────────────────────────────────────────────────────────
-
     def sound_buzz(self, hz: Union[int, float]):
         if not isinstance(hz, (int, float)):
             return _err(HamsterS, 'sound_buzz', 'hz', hz, 'int | float')
@@ -717,12 +719,11 @@ class HamsterS(Robot):
         return self.read(HamsterS.SOUND_PLAYING)
 
     # ── Sensors ───────────────────────────────────────────────────────────────
-
     def wheel_speed(self, unit: _SensorSide) -> Union[int, float]:
         if unit not in HamsterS._VALID_SENSOR_SIDES:
             return _err(HamsterS, 'wheel_speed', 'unit', unit, HamsterS._VALID_SENSOR_SIDES)
         value = self.read(HamsterS.LEFT_WHEEL if unit == 'left' else HamsterS.RIGHT_WHEEL)
-        return 0 if value == -128 else value
+        return 0 if value == HamsterS._SPEED_UNSET else value
 
     def proximity(self, unit: _SensorSide) -> Union[int, float]:
         if unit not in HamsterS._VALID_SENSOR_SIDES:

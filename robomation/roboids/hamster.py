@@ -91,7 +91,9 @@ class Hamster(Robot):
 
     # ── Robot-specific constants ──────────────────────────────────────────────
     _SPEED = 30
-    _VAL_TO_SPEED = 1
+    _SPEED_UNSET = -128
+
+    # _VAL_TO_SPEED = 1
 
     # ── Valid values (derived from module-level Literals) ────────────────────
     _VALID_WHEEL_UNITS          = get_args(_WheelUnit)
@@ -216,18 +218,18 @@ class Hamster(Robot):
             self._wrote_wheel = None
 
     # ── Internal helpers ──────────────────────────────────────────────────────
-    
     @staticmethod
     def _get_speed(value=None):
-        if value is None:
-            return Hamster._SPEED
-        return value * Hamster._VAL_TO_SPEED
+        return Hamster._SPEED if value is None else value
+        # if value is None:
+        #     return Hamster._SPEED
+        # return value * Hamster._VAL_TO_SPEED
 
     def _stop_move(self):
-        # Hamster 는 WHEEL_MOVE 펄스 대신 시간 기반이라 bounded 분기 없이 항상 -128 sentinel.
+        # Hamster 는 WHEEL_MOVE 펄스 대신 시간 기반이라 bounded 분기 없이 항상 sentinel.
         self._begin_speed()
-        self.write(Hamster.LEFT_WHEEL, -128)
-        self.write(Hamster.RIGHT_WHEEL, -128)
+        self.write(Hamster.LEFT_WHEEL, Hamster._SPEED_UNSET)
+        self.write(Hamster.RIGHT_WHEEL, Hamster._SPEED_UNSET)
         self._mark_speed()
 
     def _stop_sound(self):
@@ -235,8 +237,46 @@ class Hamster(Robot):
             if self.read(dev) > 0:
                 self.write(dev, 0)
 
-    # ── Grid (floor-sensor line-tracking; tick-based state machine) ──────────
+    # ── Move ──────────────────────────────────────────────────────────────────
+    def set_wheel_speed(self, unit: _WheelUnit, speed: Union[int, float]):
+        if unit not in Hamster._VALID_WHEEL_UNITS:
+            return _err(Hamster, 'set_wheel_speed', 'unit', unit, Hamster._VALID_WHEEL_UNITS)
+        if not isinstance(speed, (int, float)):
+            return _err(Hamster, 'set_wheel_speed', 'speed', speed, 'int | float')
+        if unit in ('both', 'left'):
+            self.write(Hamster.LEFT_WHEEL, self._get_speed(speed))
+        if unit in ('both', 'right'):
+            self.write(Hamster.RIGHT_WHEEL, self._get_speed(speed))
 
+    def _move_time_impl(self, seconds):
+        self._begin_speed()
+        if self.read(Hamster.LEFT_WHEEL) == Hamster._SPEED_UNSET:
+            self.write(Hamster.LEFT_WHEEL, Hamster._SPEED)
+        if self.read(Hamster.RIGHT_WHEEL) == Hamster._SPEED_UNSET:
+            self.write(Hamster.RIGHT_WHEEL, Hamster._SPEED)
+        self._mark_speed()
+        Runner.wait(seconds)
+        self._stop_move()
+
+    def move_time(self, data: Union[int, float], wait: bool = True):
+        if not isinstance(data, (int, float)):
+            return _err(Hamster, 'move_time', 'data', data, 'int | float')
+        Runner.dispatch(lambda: self._move_time_impl(data), wait)
+
+    def change_wheel_speed(self, unit: _WheelUnit, speed: Union[int, float]):
+        if unit not in Hamster._VALID_WHEEL_UNITS:
+            return _err(Hamster, 'change_wheel_speed', 'unit', unit, Hamster._VALID_WHEEL_UNITS)
+        if not isinstance(speed, (int, float)):
+            return _err(Hamster, 'change_wheel_speed', 'speed', speed, 'int | float')
+        if unit in ('both', 'left'):
+            self.write(Hamster.LEFT_WHEEL, self.read(Hamster.LEFT_WHEEL) + self._get_speed(speed))
+        if unit in ('both', 'right'):
+            self.write(Hamster.RIGHT_WHEEL, self.read(Hamster.RIGHT_WHEEL) + self._get_speed(speed))
+
+    def stop(self):
+        self._stop_move()
+
+    # ── Grid ──────────────────────────────────────────────────────────────────
     def _grid_move_forward(self):
         self._begin_speed()   # snapshot only — 다음 mover 의 begin 이 restore 처리
         self.write(Hamster.LEFT_WHEEL, 45)
@@ -268,9 +308,9 @@ class Hamster(Robot):
         self.write(Hamster.LEFT_WHEEL, 0)
         self.write(Hamster.RIGHT_WHEEL, 0)
 
-    def _grid_turn_impl(self, dir):
+    def _grid_turn_impl(self, direction):
         self._begin_speed()   # snapshot only
-        if dir == 'left':
+        if direction == 'left':
             self.write(Hamster.LEFT_WHEEL, -45)
             self.write(Hamster.RIGHT_WHEEL, 45)
             main_dev = Hamster.LEFT_FLOOR
@@ -309,65 +349,15 @@ class Hamster(Robot):
             self.write(Hamster.RIGHT_WHEEL, -diff)
             Runner.wait(0.01)
 
-    def _grid_turn_left(self):
-        self._grid_turn_impl('left')
-
-    def _grid_turn_right(self):
-        self._grid_turn_impl('right')
-
-    # ── Move ──────────────────────────────────────────────────────────────────
-
-    def set_wheel_speed(self, unit: _WheelUnit, speed: Union[int, float]):
-        if unit not in Hamster._VALID_WHEEL_UNITS:
-            return _err(Hamster, 'set_wheel_speed', 'unit', unit, Hamster._VALID_WHEEL_UNITS)
-        if not isinstance(speed, (int, float)):
-            return _err(Hamster, 'set_wheel_speed', 'speed', speed, 'int | float')
-        if unit in ('both', 'left'):
-            self.write(Hamster.LEFT_WHEEL, self._get_speed(speed))
-        if unit in ('both', 'right'):
-            self.write(Hamster.RIGHT_WHEEL, self._get_speed(speed))
-
-    def change_wheel_speed(self, unit: _WheelUnit, speed: Union[int, float]):
-        if unit not in Hamster._VALID_WHEEL_UNITS:
-            return _err(Hamster, 'change_wheel_speed', 'unit', unit, Hamster._VALID_WHEEL_UNITS)
-        if not isinstance(speed, (int, float)):
-            return _err(Hamster, 'change_wheel_speed', 'speed', speed, 'int | float')
-        if unit in ('both', 'left'):
-            self.write(Hamster.LEFT_WHEEL, self.read(Hamster.LEFT_WHEEL) + self._get_speed(speed))
-        if unit in ('both', 'right'):
-            self.write(Hamster.RIGHT_WHEEL, self.read(Hamster.RIGHT_WHEEL) + self._get_speed(speed))
-
-    def _move_time_impl(self, seconds):
-        self._begin_speed()
-        if self.read(Hamster.LEFT_WHEEL) == -128:
-            self.write(Hamster.LEFT_WHEEL, Hamster._SPEED)
-        if self.read(Hamster.RIGHT_WHEEL) == -128:
-            self.write(Hamster.RIGHT_WHEEL, Hamster._SPEED)
-        self._mark_speed()
-        Runner.wait(seconds)
-        self._stop_move()   # 자체 begin/mark 로 -128 sentinel 복원
-
-    def move_time(self, data: Union[int, float], wait: bool = True):
-        if not isinstance(data, (int, float)):
-            return _err(Hamster, 'move_time', 'data', data, 'int | float')
-        Runner.dispatch(lambda: self._move_time_impl(data), wait)
-
-    def stop(self):
-        self._stop_move()
-
-    # ── Grid ──────────────────────────────────────────────────────────────────
-
     def grid_move(self, wait: bool = True):
         Runner.dispatch(self._grid_move_forward, wait)
 
     def grid_turn(self, direction: _GridDir, wait: bool = True):
         if direction not in Hamster._VALID_GRID_DIRS:
             return _err(Hamster, 'grid_turn', 'direction', direction, Hamster._VALID_GRID_DIRS)
-        impl = self._grid_turn_left if direction == 'left' else self._grid_turn_right
-        Runner.dispatch(impl, wait)
+        Runner.dispatch(lambda: self._grid_turn_impl(direction), wait)
 
     # ── Trace ─────────────────────────────────────────────────────────────────
-
     def trace_line(self, floor: _Floor, line: _TraceLine = 'black'):
         if floor not in Hamster._VALID_FLOOR:
             return _err(Hamster, 'trace_line', 'floor', floor, Hamster._VALID_FLOOR)
@@ -396,7 +386,6 @@ class Hamster(Robot):
         self.write(Hamster.LINE_TRACER_MODE, 0)
 
     # ── LED ───────────────────────────────────────────────────────────────────
-
     def set_led_color(self, unit: _LedUnit, color: _LedColor):
         if unit not in Hamster._VALID_LED_UNITS:
             return _err(Hamster, 'set_led_color', 'unit', unit, Hamster._VALID_LED_UNITS)
@@ -417,7 +406,6 @@ class Hamster(Robot):
             self.write(Hamster.RIGHT_LED, 0)
 
     # ── Sound ─────────────────────────────────────────────────────────────────
-
     def sound_buzz(self, hz: Union[int, float]):
         if not isinstance(hz, (int, float)):
             return _err(Hamster, 'sound_buzz', 'hz', hz, 'int | float')
@@ -434,12 +422,11 @@ class Hamster(Robot):
         self._stop_sound()
 
     # ── Sensors ───────────────────────────────────────────────────────────────
-
     def wheel_speed(self, unit: _SensorSide) -> Union[int, float]:
         if unit not in Hamster._VALID_SENSOR_SIDES:
             return _err(Hamster, 'wheel_speed', 'unit', unit, Hamster._VALID_SENSOR_SIDES)
         value = self.read(Hamster.LEFT_WHEEL if unit == 'left' else Hamster.RIGHT_WHEEL)
-        return 0 if value == -128 else value
+        return 0 if value == Hamster._SPEED_UNSET else value
 
     def proximity(self, unit: _SensorSide) -> Union[int, float]:
         if unit not in Hamster._VALID_SENSOR_SIDES:
@@ -469,7 +456,6 @@ class Hamster(Robot):
         return self.read(Hamster.BATTERY)
 
     # ── IO ────────────────────────────────────────────────────────────────────
-
     def io_mode(self, unit: _IoUnit, option: _IoMode):
         if not isinstance(unit, str):
             return _err(Hamster, 'io_mode', 'unit', unit, 'str')

@@ -114,7 +114,9 @@ class Beagle(Robot):
 
     # ── Robot-specific constants ──────────────────────────────────────────────
     _SPEED = 20
-    _VAL_TO_SPEED = 1
+    _SPEED_UNSET = -128
+
+    # _VAL_TO_SPEED = 1
     _CM_TO_PULSE = 92.59924
     _DEG_TO_PULSE = 7.777
 
@@ -191,7 +193,7 @@ class Beagle(Robot):
     def _evaluate_sound(self):
         return self.e(Beagle.SOUND_STATE)
 
-    # ── Wheel-speed snapshot helpers (hamster_s 와 동일) ──────────────────────
+    # ── Wheel-speed snapshot helpers ────────────────────────────────────────
     def _begin_speed(self):
         if self._saved_wheel is not None:
             cur_l = self.read(Beagle.LEFT_WHEEL)
@@ -226,9 +228,10 @@ class Beagle(Robot):
     # ── Internal helpers ──────────────────────────────────────────────────────
     @staticmethod
     def _get_speed(value=None):
-        if value is None:
-            return Beagle._SPEED
-        return value * Beagle._VAL_TO_SPEED
+        return Beagle._SPEED if value is None else value
+        # if value is None:
+        #     return Beagle._SPEED
+        # return value * Beagle._VAL_TO_SPEED
 
     @staticmethod
     def _get_distance(value, unit='cm'):
@@ -241,39 +244,14 @@ class Beagle(Robot):
         bounded = self.read(Beagle.WHEEL_MOVE) != 0
         self._begin_speed()
         self.write(Beagle.WHEEL_MOVE, 0)
-        self.write(Beagle.LEFT_WHEEL, -128 if bounded else 0)
-        self.write(Beagle.RIGHT_WHEEL, -128 if bounded else 0)
+        self.write(Beagle.LEFT_WHEEL, Beagle._SPEED_UNSET if bounded else 0)
+        self.write(Beagle.RIGHT_WHEEL, Beagle._SPEED_UNSET if bounded else 0)
         self._mark_speed()
 
     def _stop_sound(self):
         for dev in (Beagle.SOUND_BUZZ, Beagle.SOUND_NOTE, Beagle.SOUND_CLIP):
             if self.read(dev) > 0:
                 self.write(dev, 0)
-
-    # ── Turn impl ─────────────────────────────────────────────────────────────
-    def _turn_degree_left(self, degree):
-        if self.read(Beagle.WHEEL_MOVE) != 0:
-            self.write(Beagle.WHEEL_MOVE, 0)
-        self._begin_speed()
-        speed = Beagle._SPEED
-        self.write(Beagle.LEFT_WHEEL, -speed)
-        self.write(Beagle.RIGHT_WHEEL, speed)
-        self._mark_speed()
-        self.write(Beagle.WHEEL_MOVE, degree * Beagle._DEG_TO_PULSE)
-        Runner.wait_until(self._evaluate_wheel_state)
-        self._restore_speed()
-
-    def _turn_degree_right(self, degree):
-        if self.read(Beagle.WHEEL_MOVE) != 0:
-            self.write(Beagle.WHEEL_MOVE, 0)
-        self._begin_speed()
-        speed = Beagle._SPEED
-        self.write(Beagle.LEFT_WHEEL, speed)
-        self.write(Beagle.RIGHT_WHEEL, -speed)
-        self._mark_speed()
-        self.write(Beagle.WHEEL_MOVE, degree * Beagle._DEG_TO_PULSE)
-        Runner.wait_until(self._evaluate_wheel_state)
-        self._restore_speed()
 
     # ── Move ──────────────────────────────────────────────────────────────────
     def set_wheel_speed(self, unit: _WheelUnit, speed: Union[int, float]):
@@ -289,27 +267,28 @@ class Beagle(Robot):
             self.write(Beagle.RIGHT_WHEEL, self._get_speed(speed))
 
     def _move_distance_impl(self, data, unit):
-        # 거리 0 은 장치에서 '거리 제한 없음' 을 뜻해 무한 주행이 된다. 이동 없음으로 처리.
-        if data == 0: return
+        # 거리 0(펄스) 는 장치에서 '거리 제한 없음' 을 뜻해 무한 주행이 된다. 이동 없음으로 처리.
+        move = round(self._get_distance(abs(data), unit))
+        if move == 0: return
+
         self._begin_speed()
         cur_l = self.read(Beagle.LEFT_WHEEL)
         cur_r = self.read(Beagle.RIGHT_WHEEL)
-        base_l = Beagle._SPEED if cur_l == -128 else cur_l
-        base_r = Beagle._SPEED if cur_r == -128 else cur_r
+        base_l = Beagle._SPEED if cur_l == Beagle._SPEED_UNSET else cur_l
+        base_r = Beagle._SPEED if cur_r == Beagle._SPEED_UNSET else cur_r
         # 양쪽 다 0 이면 완료 이벤트가 오지 않아 무한 대기가 된다 → 기본 속도로.
         if base_l == 0 and base_r == 0:
             base_l = base_r = Beagle._SPEED
-        # 진행 방향은 거리 부호가 결정한다. 
-        # 좌우 속도의 합이 진행 성분이므로 그 부호만 거리 부호에 맞추고,
-        # 좌우 차등(곡선 주행·제자리 회전) 패턴은 그대로 유지한다.
-        total = base_l + base_r
-        flip = (total > 0) != (data > 0) if total != 0 else data < 0
-        if flip:
+        # 진행 방향 = 속도 부호 x 거리 부호.
+        #   +속도 +거리 -> 전진 / -속도 +거리 -> 후진
+        #   +속도 -거리 -> 후진 / -속도 -거리 -> 전진
+        # 좌우 차등(곡선 주행·제자리 회전) 패턴은 그대로 유지된다
+        if data < 0:
             base_l, base_r = -base_l, -base_r
-        self.write(Beagle.LEFT_WHEEL, base_l if data > 0 else -base_l)
-        self.write(Beagle.RIGHT_WHEEL, base_r if data > 0 else -base_r)
+        self.write(Beagle.LEFT_WHEEL, base_l)
+        self.write(Beagle.RIGHT_WHEEL, base_r)
         self._mark_speed()
-        self.write(Beagle.WHEEL_MOVE, self._get_distance(abs(data), unit))
+        self.write(Beagle.WHEEL_MOVE, move)
         Runner.wait_until(self._evaluate_wheel_state)
         self._restore_speed()
 
@@ -322,9 +301,9 @@ class Beagle(Robot):
 
     def _move_time_impl(self, seconds):
         self._begin_speed()
-        if self.read(Beagle.LEFT_WHEEL) == -128:
+        if self.read(Beagle.LEFT_WHEEL) == Beagle._SPEED_UNSET:
             self.write(Beagle.LEFT_WHEEL, Beagle._SPEED)
-        if self.read(Beagle.RIGHT_WHEEL) == -128:
+        if self.read(Beagle.RIGHT_WHEEL) == Beagle._SPEED_UNSET:
             self.write(Beagle.RIGHT_WHEEL, Beagle._SPEED)
         self._mark_speed()
         Runner.wait(seconds)
@@ -335,13 +314,29 @@ class Beagle(Robot):
             return _err(Beagle, 'move_time', 'data', data, 'int | float')
         Runner.dispatch(lambda: self._move_time_impl(data), wait)
 
+    def _turn_degree_impl(self, degree, direction):
+        # 0 펄스는 장치에서 '거리 제한 없음' 을 뜻해 무한 회전이 된다. 이동 없음으로 처리.
+        move = round(abs(degree) * Beagle._DEG_TO_PULSE)
+        if move == 0: return
+
+        sign = -1 if direction == 'left' else 1
+        if degree < 0: sign = -sign      # 음수 각도 = 반대 방향 회전
+
+        self._begin_speed()
+        speed = Beagle._SPEED
+        self.write(Beagle.LEFT_WHEEL, speed * sign)
+        self.write(Beagle.RIGHT_WHEEL, -speed * sign)
+        self._mark_speed()
+        self.write(Beagle.WHEEL_MOVE, move)
+        Runner.wait_until(self._evaluate_wheel_state)
+        self._restore_speed()
+
     def turn_degree(self, direction: _TurnDir, data: Union[int, float], wait: bool = True):
         if direction not in Beagle._VALID_TURN_DIRS:
             return _err(Beagle, 'turn_degree', 'direction', direction, Beagle._VALID_TURN_DIRS)
         if not isinstance(data, (int, float)):
             return _err(Beagle, 'turn_degree', 'data', data, 'int | float')
-        impl = self._turn_degree_left if direction == 'left' else self._turn_degree_right
-        Runner.dispatch(lambda: impl(data), wait)
+        Runner.dispatch(lambda: self._turn_degree_impl(data, direction), wait)
 
     def change_wheel_speed(self, unit: _WheelUnit, speed: Union[int, float]):
         if unit not in Beagle._VALID_WHEEL_UNITS:
@@ -359,7 +354,8 @@ class Beagle(Robot):
         self._stop_move()
 
     def wheel_moving(self) -> bool:
-        return self.read(Beagle.LEFT_WHEEL) != 0 or self.read(Beagle.RIGHT_WHEEL) != 0
+        return (self.read(Beagle.LEFT_WHEEL) not in (0, Beagle._SPEED_UNSET) 
+                or self.read(Beagle.RIGHT_WHEEL) not in (0, Beagle._SPEED_UNSET))
 
     # ── Sound ─────────────────────────────────────────────────────────────────
     def sound_buzz(self, hz: Union[int, float]):
@@ -397,7 +393,7 @@ class Beagle(Robot):
         if unit not in Beagle._VALID_SENSOR_SIDES:
             return _err(Beagle, 'wheel_speed', 'unit', unit, Beagle._VALID_SENSOR_SIDES)
         value = self.read(Beagle.LEFT_WHEEL if unit == 'left' else Beagle.RIGHT_WHEEL)
-        return 0 if value == -128 else value
+        return 0 if value == Beagle._SPEED_UNSET else value
 
     def encoder(self, unit: _SensorSide) -> Union[int, float]:
         if unit not in Beagle._VALID_SENSOR_SIDES:

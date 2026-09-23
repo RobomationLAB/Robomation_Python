@@ -107,7 +107,8 @@ class RaccoonBot(Robot):
     SOUND_STATE             = 0x0300030a
     CONVEYOR_STATE          = 0x0300030b
 
-    # ── Robot-specific constants (from CONST.RACCOON4 in player_codes.js) ────
+    # ── Robot-specific constants  ────────────────────────────────────────────
+    _CONVEYOR_SPEED = 100
     _CONVEYOR_CM_TO_PULSE = 145.45
     # _SLIDER_CM_TO_PULSE = 333.3
 
@@ -165,7 +166,7 @@ class RaccoonBot(Robot):
         # 'power' — 카탈로그에 LONG_CLICK 미정의
     }
 
-    # IK/FK 상수 (player_codes.js 의 joint 구조 그대로)
+    # IK/FK 상수
     # arm.l4 = END_EFFECTOR_DEVICE 값별 l4 geometry dict.
     #   key 0 = none (장착 안됨 / 미감지 / origin='wrist'). length=0, zOffset=0.
     #   key 1~4 = 장착된 end-effector 종류 (gripper / vacuum_gripper / servo_gripper / dc_gripper)
@@ -177,15 +178,15 @@ class RaccoonBot(Robot):
             'l4': {
                 0: {'length': 0,   'zOffset': 0},      # none
                 1: {'length': 8,   'zOffset': -0.6},   # gripper
-                2: {'length': 7.5, 'zOffset':  0  },   # vacuum_gripper
+                2: {'length': 7.5, 'zOffset': 0},      # vacuum_gripper
                 3: {'length': 8,   'zOffset': -0.6},   # servo_gripper
                 4: {'length': 8,   'zOffset': -0.6},   # dc_gripper
             },
         },
         'limits': {
             'J1': {'min': -120, 'max': 120},
-            'J2': {'min':  -90, 'max':  30},
-            'J3': {'min': -150, 'max':   0},
+            'J2': {'min':  -90, 'max': 30},
+            'J3': {'min': -150, 'max': 0},
             'J4': {'min': -105, 'max': 105},
         },
     }
@@ -246,7 +247,6 @@ class RaccoonBot(Robot):
         return (RaccoonBot.ENCODER_J1, RaccoonBot.ENCODER_J2, RaccoonBot.ENCODER_J3, RaccoonBot.ENCODER_J4)[joint - 1]
 
     # ── Internal helpers ──────────────────────────────────────────────────────
-
     def _stop_sound(self):
         if self.read(RaccoonBot.SOUND_NOTE) > 0:
             self.write(RaccoonBot.SOUND_NOTE, 0)
@@ -279,8 +279,14 @@ class RaccoonBot(Robot):
             self._saved_conveyor = None
             self._wrote_conveyor = None
 
-    # ── IK/FK helpers (ported from player_codes.js __angles_to_xyz / __xyz_to_angles) ─
-    
+    # ── IK/FK helpers ───────────────────────────────────────────────────────
+    @staticmethod
+    def _get_conveyor_distance(value, unit='cm'):
+        d = value * RaccoonBot._CONVEYOR_CM_TO_PULSE
+        if unit == 'mm': d /= 10
+        elif unit == 'inch': d *= 2.54
+        return d
+
     @staticmethod
     def _to_rad(n): 
         return n / 180 * math.pi
@@ -332,18 +338,17 @@ class RaccoonBot(Robot):
         l1, l2, l3, l4 = arm['l1'], arm['l2'], arm['l3'], arm['l4']
         l4_len = l4['length']
         l4_zoff = l4['zOffset']
-        to_rad = RaccoonBot._to_rad
-        w = (l2 * math.cos(to_rad(J2))
-             + l3 * math.cos(to_rad(J2 + J3))
-             + l4_len * math.cos(to_rad(J2 + J3 + J4))
-             - l4_zoff * math.sin(to_rad(J2 + J3 + J4)))
-        x = w * math.cos(to_rad(J1))
-        y = w * math.sin(to_rad(J1))
+        w = (l2 * math.cos(self._to_rad(J2))
+             + l3 * math.cos(self._to_rad(J2 + J3))
+             + l4_len * math.cos(self._to_rad(J2 + J3 + J4))
+             - l4_zoff * math.sin(self._to_rad(J2 + J3 + J4)))
+        x = w * math.cos(self._to_rad(J1))
+        y = w * math.sin(self._to_rad(J1))
         z = (l1
-             + l2 * math.sin(to_rad(J2))
-             + l3 * math.sin(to_rad(J2 + J3))
-             + l4_len * math.sin(to_rad(J2 + J3 + J4))
-             + l4_zoff * math.cos(to_rad(J2 + J3 + J4)))
+             + l2 * math.sin(self._to_rad(J2))
+             + l3 * math.sin(self._to_rad(J2 + J3))
+             + l4_len * math.sin(self._to_rad(J2 + J3 + J4))
+             + l4_zoff * math.cos(self._to_rad(J2 + J3 + J4)))
         return [round(-y, 3), round(x, 3), round(z, 3)]
 
     def _xyz_to_angles(self, coordinate, origin):
@@ -355,30 +360,28 @@ class RaccoonBot(Robot):
         x = coordinate[1]
         y = -coordinate[0]
         z = coordinate[2]
-        to_rad = RaccoonBot._to_rad
-        to_deg = RaccoonBot._to_deg
         # joint 1
-        J1 = to_deg(math.atan2(y, x))
+        J1 = self._to_deg(math.atan2(y, x))
         # joint 3
         lock = self.read(RaccoonBot.END_EFFECTOR_LOCK)
         vertical = RaccoonBot._VALID_LOCK_MODES['vertical']
         theta = -180 if int(lock) == vertical else -90
         w = (math.sqrt(x * x + y * y)
-             - l4_len * math.cos(to_rad(theta + 90))
-             + l4_zoff * math.sin(to_rad(theta + 90)))
+             - l4_len * math.cos(self._to_rad(theta + 90))
+             + l4_zoff * math.sin(self._to_rad(theta + 90)))
         h = (z - l1
-             - l4_len * math.sin(to_rad(theta + 90))
-             - l4_zoff * math.cos(to_rad(theta + 90)))
+             - l4_len * math.sin(self._to_rad(theta + 90))
+             - l4_zoff * math.cos(self._to_rad(theta + 90)))
         D = (w * w + h * h - l2 * l2 - l3 * l3) / (2 * l2 * l3)
         if D < -1 or D > 1:
             return None  # 도달 불가 (기하학적 reach 한계 초과)
         cos3 = D
         sin3 = -math.sqrt(1 - cos3 * cos3)
-        J3 = to_deg(math.atan2(sin3, cos3))
+        J3 = self._to_deg(math.atan2(sin3, cos3))
         # joint 2
         alpha = math.atan2(h, w)
-        beta = math.atan2(l3 * math.sin(to_rad(J3)), l2 + l3 * math.cos(to_rad(J3)))
-        J2 = to_deg(alpha - beta) - 90
+        beta = math.atan2(l3 * math.sin(self._to_rad(J3)), l2 + l3 * math.cos(self._to_rad(J3)))
+        J2 = self._to_deg(alpha - beta) - 90
         # joint 4
         j4_lim = RaccoonBot._JOINT['limits']['J4']
         J4 = max(min(theta - (J2 + J3), j4_lim['max']), j4_lim['min'])
@@ -386,17 +389,7 @@ class RaccoonBot(Robot):
             return None  # joint 한도 위반 (J1/J2/J3)
         return [J1, J2, J3, J4]
 
-    def _current_xyz(self, origin):
-        encoders = [
-            self.read(RaccoonBot.ENCODER_J1),
-            self.read(RaccoonBot.ENCODER_J2),
-            self.read(RaccoonBot.ENCODER_J3),
-            self.read(RaccoonBot.ENCODER_J4),
-        ]
-        return self._angles_to_xyz(encoders, origin)
-
     # ── Mode ──────────────────────────────────────────────────────────────────
-    
     # def mode(self, mode: _Mode):
     #     if mode not in RaccoonBot._VALID_MODES:
     #         return _err(RaccoonBot, 'mode', 'mode', mode, tuple(RaccoonBot._VALID_MODES))
@@ -549,7 +542,16 @@ class RaccoonBot(Robot):
     #     Runner.dispatch(lambda: self._move_xyz_impl(x*0.1, y*0.1, z*0.1, origin), wait)
 
     # ── Coordinate set / change (per-axis) ────────────────────────────────────
-    # 좌표→IK 결과 angle 이 _JOINT['limits'] 또는 reach 범위를 벗어나면 _err 출력 후 동작 스킵.
+    def _current_xyz(self, origin):
+        # Read current encoders, project to xyz under the given origin.
+        encoders = [
+            self.read(RaccoonBot.ENCODER_J1),
+            self.read(RaccoonBot.ENCODER_J2),
+            self.read(RaccoonBot.ENCODER_J3),
+            self.read(RaccoonBot.ENCODER_J4),
+        ]
+        return self._angles_to_xyz(encoders, origin)
+
     def set_coordinate(self, origin: _XyzOrigin, pos: _XyzPos, data: Union[int, float], unit: _DistUnit = 'cm', wait: bool = True):
         # if not self._require_mode('set_coordinate', 'angle'):
         #     return
@@ -654,18 +656,17 @@ class RaccoonBot(Robot):
             return [self.read(RaccoonBot._encoder_id(i)) for i in (1, 2, 3, 4)]
         return self.read(RaccoonBot._encoder_id(joint))
 
-    # Only used in RobomationLAB
     def save_encoder(self, data: list) -> list:
         # Identity passthrough. Wrapping a captured encoder array via this method lets
         # python_to_blocks distinguish the save_encoder block from a plain variable assignment.
         # The actual variable binding is performed by the outer `var = ...` statement.
         return data
 
-    def get_xyz(self, origin: _XyzOrigin = 'wrist', pos: Optional[_XyzPos] = None) -> Union[int, float, list]:
+    def get_coordinates(self, origin: _XyzOrigin = 'wrist', pos: Optional[_XyzPos] = None) -> Union[int, float, list]:
         if origin not in RaccoonBot._VALID_XYZ_ORIGIN:
-            return _err(RaccoonBot, 'get_xyz', 'origin', origin, RaccoonBot._VALID_XYZ_ORIGIN)
+            return _err(RaccoonBot, 'get_coordinates', 'origin', origin, RaccoonBot._VALID_XYZ_ORIGIN)
         if pos is not None and pos not in RaccoonBot._VALID_XYZ_POS:
-            return _err(RaccoonBot, 'get_xyz', 'pos', pos, tuple(RaccoonBot._VALID_XYZ_POS) + (None,))
+            return _err(RaccoonBot, 'get_coordinates', 'pos', pos, tuple(RaccoonBot._VALID_XYZ_POS) + (None,))
         angles = [self.read(RaccoonBot._encoder_id(i)) for i in (1, 2, 3, 4)]
         xyz = self._angles_to_xyz(angles, origin)
         if pos is None:
@@ -728,19 +729,23 @@ class RaccoonBot(Robot):
         self._conveyor_set = True
 
     def _conveyor_move_impl(self, data, unit):
-        # 거리 0 은 장치에서 '거리 제한 없음(속도 모드)' 을 뜻해 무한 주행이 된다. 이동 없음으로 처리.
-        if data == 0: return
+        # 거리 0(펄스) 는 장치에서 '거리 제한 없음(속도 모드)' 을 뜻해 무한 주행이 된다.
+        # 입력이 아니라 변환 결과를 검사하므로 1펄스 미만이 버림으로 0 이 되는 경우까지 막는다.
+        move = round(self._get_conveyor_distance(abs(data), unit))
+        if move == 0: return
+
         self._begin_conveyor_speed()
-        # 진행 방향은 거리 부호만으로 결정하고, 설정된 속도에서는 크기만 물려받는다.
-        base = abs(self.read(RaccoonBot.CONVEYOR_SPEED)) if self._conveyor_set is True else 0
-        # 미설정이거나 속도 0 → 기본 속도 (속도 0 이면 완료 이벤트가 오지 않는다)
-        if base == 0: base = 100  
-        self.write(RaccoonBot.CONVEYOR_SPEED, base if data > 0 else -base)
+        # 미설정 → 기본 속도, 설정됨 → 사용자 값 그대로
+        base = self.read(RaccoonBot.CONVEYOR_SPEED) if self._conveyor_set is True else RaccoonBot._CONVEYOR_SPEED
+        # 속도 0 이면 완료 이벤트가 오지 않아 무한 대기가 된다 → 기본 속도로.
+        if base == 0: 
+            base = RaccoonBot._CONVEYOR_SPEED
+        # 진행 방향 = 속도 부호 x 거리 부호.
+        if data < 0:
+            base = -base
+        self.write(RaccoonBot.CONVEYOR_SPEED, base)
         self._mark_conveyor_speed()
-        distance = abs(data) * RaccoonBot._CONVEYOR_CM_TO_PULSE
-        if unit == 'mm': distance /= 10
-        elif unit == 'inch': distance *= 2.54
-        self.write(RaccoonBot.CONVEYOR_DISTANCE, int(distance))
+        self.write(RaccoonBot.CONVEYOR_DISTANCE, move)
         Runner.wait_until(self._evaluate_conveyor)
         self._restore_conveyor_speed()
 

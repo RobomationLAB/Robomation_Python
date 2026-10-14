@@ -371,7 +371,7 @@ class RaccoonBotRoboid(Roboid):
         self._event_angle_id = angle_id
 
         # SOUND CLIP 완료 이벤트
-        clip_id = (states >> 1) & 0x03
+        clip_id = (states >> 2) & 0x03
         if clip_id != self._event_clip_id and self._event_clip_id != -1:
             self._sound_state_device._put_empty()
         self._event_clip_id = clip_id

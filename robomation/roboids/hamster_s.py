@@ -312,6 +312,9 @@ class HamsterS(Robot):
         self.write(HamsterS.RIGHT_WHEEL, HamsterS._SPEED_UNSET if bounded else 0)
         self._mark_speed()
 
+    def _stop_trace(self):
+        self.write(HamsterS.LINE_TRACER_MODE, 0)
+
     def _stop_sound(self):
         for dev in (HamsterS.SOUND_BUZZ, HamsterS.SOUND_NOTE, HamsterS.SOUND_CLIP):
             if self.read(dev) > 0:
@@ -339,6 +342,7 @@ class HamsterS(Robot):
             return _err(HamsterS, 'set_wheel_speed', 'unit', unit, HamsterS._VALID_WHEEL_UNITS)
         if not isinstance(speed, (int, float)):
             return _err(HamsterS, 'set_wheel_speed', 'speed', speed, 'int | float')
+        self._stop_trace()
         if self.read(HamsterS.WHEEL_MOVE) != 0:
             self.write(HamsterS.WHEEL_MOVE, 0)
         if unit in ('both', 'left'):
@@ -377,6 +381,7 @@ class HamsterS(Robot):
             return _err(HamsterS, 'move_distance', 'data', data, 'int | float')
         if unit not in HamsterS._VALID_DIST_UNITS:
             return _err(HamsterS, 'move_distance', 'unit', unit, HamsterS._VALID_DIST_UNITS)
+        self._stop_trace()
         Runner.dispatch(lambda: self._move_distance_impl(data, unit), wait)
 
     def _move_time_impl(self, seconds):
@@ -392,6 +397,7 @@ class HamsterS(Robot):
     def move_time(self, data: Union[int, float], wait: bool = True):
         if not isinstance(data, (int, float)):
             return _err(HamsterS, 'move_time', 'data', data, 'int | float')
+        self._stop_trace()
         Runner.dispatch(lambda: self._move_time_impl(data), wait)
 
     def _turn_degree_impl(self, degree, direction):
@@ -416,6 +422,7 @@ class HamsterS(Robot):
             return _err(HamsterS, 'turn_degree', 'data', data, 'int | float')
         if direction not in HamsterS._VALID_TURN_DIRS:
             return _err(HamsterS, 'turn_degree', 'direction', direction, HamsterS._VALID_TURN_DIRS)
+        self._stop_trace()
         Runner.dispatch(lambda: self._turn_degree_impl(data, direction), wait)
 
     def change_wheel_speed(self, unit: _WheelUnit, speed: Union[int, float]):
@@ -425,6 +432,7 @@ class HamsterS(Robot):
             return _err(HamsterS, 'change_wheel_speed', 'unit', unit, HamsterS._VALID_WHEEL_UNITS)
         if not isinstance(speed, (int, float)):
             return _err(HamsterS, 'change_wheel_speed', 'speed', speed, 'int | float')
+        self._stop_trace()
         if self.read(HamsterS.WHEEL_MOVE) != 0:
             self.write(HamsterS.WHEEL_MOVE, 0)
         if unit in ('both', 'left'):
@@ -433,6 +441,7 @@ class HamsterS(Robot):
             self.write(HamsterS.RIGHT_WHEEL, self.read(HamsterS.RIGHT_WHEEL) + self._get_speed(speed))
 
     def stop(self):
+        self._stop_trace()
         self._stop_move()
 
     def wheel_moving(self) -> bool:
@@ -475,11 +484,13 @@ class HamsterS(Robot):
         Runner.wait_until(self._evaluate_wheel_state)
 
     def grid_move(self, wait: bool = True):
+        self._stop_trace()
         Runner.dispatch(self._grid_move_forward, wait)
 
     def grid_turn(self, direction: _GridDir, wait: bool = True):
         if direction not in HamsterS._VALID_GRID_DIRS:
             return _err(HamsterS, 'grid_turn', 'direction', direction, HamsterS._VALID_GRID_DIRS)
+        self._stop_trace()
         Runner.dispatch(lambda: self._grid_turn_impl(direction), wait)
 
     # ── Pivot ────────────────────────────────────────────────────────────────
@@ -588,6 +599,7 @@ class HamsterS(Robot):
             return _err(HamsterS, 'pivot', 'direction', direction, HamsterS._VALID_PIVOT_DIRS)
         if not isinstance(degree, (int, float)):
             return _err(HamsterS, 'pivot', 'degree', degree, 'int | float')
+        self._stop_trace()
         Runner.dispatch(lambda: self._pivot_impl(base, direction, degree), wait)
 
     def pivot_circle(self, base: _CircleBase, direction: _CircleDir, degree: Union[int, float], radius: Union[int, float], unit: _DistUnit = 'cm', wait: bool = True):
@@ -604,6 +616,7 @@ class HamsterS(Robot):
             return _err(HamsterS, 'pivot_circle', 'radius', radius, 'int | float >= 0')
         if unit not in HamsterS._VALID_DIST_UNITS:
             return _err(HamsterS, 'pivot_circle', 'unit', unit, HamsterS._VALID_DIST_UNITS)
+        self._stop_trace()
         Runner.dispatch(lambda: self._pivot_circle_impl(base, direction, self._get_distance(radius, unit), degree), wait)
 
     # ── Trace ─────────────────────────────────────────────────────────────────
@@ -641,7 +654,7 @@ class HamsterS(Robot):
         self.write(HamsterS.LINE_TRACER_GAIN, data)
 
     def stop_trace(self):
-        self.write(HamsterS.LINE_TRACER_MODE, 0)
+        self._stop_trace()
 
     # ── LED ───────────────────────────────────────────────────────────────────
     def set_led_color(self, unit: _LedUnit, r: Union[_Color, int, float, list, tuple], g: Union[int, None] = None, b: Union[int, None] = None):

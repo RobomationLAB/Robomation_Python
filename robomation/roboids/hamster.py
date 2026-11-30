@@ -232,6 +232,9 @@ class Hamster(Robot):
         self.write(Hamster.RIGHT_WHEEL, Hamster._SPEED_UNSET)
         self._mark_speed()
 
+    def _stop_trace(self):
+        self.write(Hamster.LINE_TRACER_MODE, 0)
+
     def _stop_sound(self):
         for dev in (Hamster.SOUND_BUZZ, Hamster.SOUND_NOTE):
             if self.read(dev) > 0:
@@ -243,6 +246,7 @@ class Hamster(Robot):
             return _err(Hamster, 'set_wheel_speed', 'unit', unit, Hamster._VALID_WHEEL_UNITS)
         if not isinstance(speed, (int, float)):
             return _err(Hamster, 'set_wheel_speed', 'speed', speed, 'int | float')
+        self._stop_trace()
         if unit in ('both', 'left'):
             self.write(Hamster.LEFT_WHEEL, self._get_speed(speed))
         if unit in ('both', 'right'):
@@ -261,6 +265,7 @@ class Hamster(Robot):
     def move_time(self, data: Union[int, float], wait: bool = True):
         if not isinstance(data, (int, float)):
             return _err(Hamster, 'move_time', 'data', data, 'int | float')
+        self._stop_trace()
         Runner.dispatch(lambda: self._move_time_impl(data), wait)
 
     def change_wheel_speed(self, unit: _WheelUnit, speed: Union[int, float]):
@@ -268,12 +273,14 @@ class Hamster(Robot):
             return _err(Hamster, 'change_wheel_speed', 'unit', unit, Hamster._VALID_WHEEL_UNITS)
         if not isinstance(speed, (int, float)):
             return _err(Hamster, 'change_wheel_speed', 'speed', speed, 'int | float')
+        self._stop_trace()
         if unit in ('both', 'left'):
             self.write(Hamster.LEFT_WHEEL, self.read(Hamster.LEFT_WHEEL) + self._get_speed(speed))
         if unit in ('both', 'right'):
             self.write(Hamster.RIGHT_WHEEL, self.read(Hamster.RIGHT_WHEEL) + self._get_speed(speed))
 
     def stop(self):
+        self._stop_trace()
         self._stop_move()
 
     # ── Grid ──────────────────────────────────────────────────────────────────
@@ -350,11 +357,13 @@ class Hamster(Robot):
             Runner.wait(0.01)
 
     def grid_move(self, wait: bool = True):
+        self._stop_trace()
         Runner.dispatch(self._grid_move_forward, wait)
 
     def grid_turn(self, direction: _GridDir, wait: bool = True):
         if direction not in Hamster._VALID_GRID_DIRS:
             return _err(Hamster, 'grid_turn', 'direction', direction, Hamster._VALID_GRID_DIRS)
+        self._stop_trace()
         Runner.dispatch(lambda: self._grid_turn_impl(direction), wait)
 
     # ── Trace ─────────────────────────────────────────────────────────────────
@@ -383,7 +392,7 @@ class Hamster(Robot):
         self.write(Hamster.LINE_TRACER_SPEED, data)
 
     def stop_trace(self):
-        self.write(Hamster.LINE_TRACER_MODE, 0)
+        self._stop_trace()
 
     # ── LED ───────────────────────────────────────────────────────────────────
     def set_led_color(self, unit: _LedUnit, color: _LedColor):

@@ -275,6 +275,9 @@ class Turtle(Robot):
         self.write(Turtle.RIGHT_WHEEL, Turtle._SPEED_UNSET if bounded else 0)
         self._mark_speed()
 
+    def _stop_trace(self):
+        self.write(Turtle.LINE_TRACER_MODE, 0)
+
     def _stop_sound(self):
         for dev in (Turtle.SOUND_BUZZ, Turtle.SOUND_NOTE, Turtle.SOUND_CLIP):
             if self.read(dev) > 0:
@@ -308,6 +311,7 @@ class Turtle(Robot):
             return _err(Turtle, 'set_wheel_speed', 'unit', unit, Turtle._VALID_WHEEL_UNITS)
         if not isinstance(speed, (int, float)):
             return _err(Turtle, 'set_wheel_speed', 'speed', speed, 'int | float')
+        self._stop_trace()
         if self.read(Turtle.WHEEL_MOVE) != 0:
             self.write(Turtle.WHEEL_MOVE, 0)
         if unit in ('both', 'left'):
@@ -346,6 +350,7 @@ class Turtle(Robot):
             return _err(Turtle, 'move_distance', 'data', data, 'int | float')
         if unit not in Turtle._VALID_DIST_UNITS:
             return _err(Turtle, 'move_distance', 'unit', unit, Turtle._VALID_DIST_UNITS)
+        self._stop_trace()
         Runner.dispatch(lambda: self._move_distance_impl(data, unit), wait)
 
     def _move_time_impl(self, seconds):
@@ -362,6 +367,7 @@ class Turtle(Robot):
     def move_time(self, data: Union[int, float], wait: bool = True):
         if not isinstance(data, (int, float)):
             return _err(Turtle, 'move_time', 'data', data, 'int | float')
+        self._stop_trace()
         Runner.dispatch(lambda: self._move_time_impl(data), wait)
 
     def _turn_degree_impl(self, degree, direction):
@@ -389,6 +395,7 @@ class Turtle(Robot):
             return _err(Turtle, 'turn_degree', 'direction', direction, Turtle._VALID_TURN_DIRS)
         if not isinstance(data, (int, float)):
             return _err(Turtle, 'turn_degree', 'data', data, 'int | float')
+        self._stop_trace()
         Runner.dispatch(lambda: self._turn_degree_impl(data, direction), wait)
 
     def change_wheel_speed(self, unit: _WheelUnit, speed: Union[int, float]):
@@ -396,6 +403,7 @@ class Turtle(Robot):
             return _err(Turtle, 'change_wheel_speed', 'unit', unit, Turtle._VALID_WHEEL_UNITS)
         if not isinstance(speed, (int, float)):
             return _err(Turtle, 'change_wheel_speed', 'speed', speed, 'int | float')
+        self._stop_trace()
         if self.read(Turtle.WHEEL_MOVE) != 0:
             self.write(Turtle.WHEEL_MOVE, 0)
         if unit in ('both', 'left'):
@@ -404,6 +412,7 @@ class Turtle(Robot):
             self.write(Turtle.RIGHT_WHEEL, self.read(Turtle.RIGHT_WHEEL) + self._get_speed(speed))
 
     def stop(self):
+        self._stop_trace()
         self._stop_move()
 
     def wheel_moving(self) -> bool:
@@ -473,6 +482,7 @@ class Turtle(Robot):
             return _err(Turtle, 'pivot', 'direction', direction, Turtle._VALID_PIVOT_DIRS)
         if not isinstance(degree, (int, float)):
             return _err(Turtle, 'pivot', 'degree', degree, 'int | float')
+        self._stop_trace()
         Runner.dispatch(lambda: self._pivot_impl(base, direction, degree), wait)
 
     def pivot_circle(self, direction: _CircleDir, degree: Union[int, float], radius: Union[int, float], unit: _DistUnit = 'cm', wait: bool = True):
@@ -487,6 +497,7 @@ class Turtle(Robot):
             return _err(Turtle, 'pivot_circle', 'radius', radius, 'int | float >= 0')
         if unit not in Turtle._VALID_DIST_UNITS:
             return _err(Turtle, 'pivot_circle', 'unit', unit, Turtle._VALID_DIST_UNITS)
+        self._stop_trace()
         Runner.dispatch(lambda: self._pivot_circle_impl(direction, self._get_distance(radius, unit), degree), wait)
 
     # ── Trace ─────────────────────────────────────────────────────────────────
@@ -536,7 +547,7 @@ class Turtle(Robot):
         self.write(Turtle.LINE_TRACER_GAIN, data)
 
     def stop_trace(self):
-        self.write(Turtle.LINE_TRACER_MODE, 0)
+        self._stop_trace()
 
     # ── LED ─────────────────────────────────────────────────────────────────
     def set_led_color(self, r: Union[_LEDColor, int, float, list, tuple], g: Union[int, None] = None, b: Union[int, None] = None):

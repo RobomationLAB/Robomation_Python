@@ -463,6 +463,7 @@ class HamsterSRoboid(Roboid):
             elif shooter > 0:
                 result += "80"
                 result += self._to_hex(shooter)
+                result += self._to_hex(0)
             else:
                 temp = (self._io_a_mode & 0x0f) << 4
                 temp |= (self._io_b_mode & 0x0f)

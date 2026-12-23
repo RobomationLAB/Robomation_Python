@@ -386,6 +386,9 @@ class HamsterS(Robot):
 
     def _move_time_impl(self, seconds):
         self._begin_speed()
+        # 거리 이동 뒤에는 wheel.move 가 남아 있어 속도만 써서는 움직이지 않는다 → 거리 제한을 푼다
+        if self.read(HamsterS.WHEEL_MOVE) != 0:
+            self.write(HamsterS.WHEEL_MOVE, 0)
         if self.read(HamsterS.LEFT_WHEEL) == HamsterS._SPEED_UNSET:
             self.write(HamsterS.LEFT_WHEEL, HamsterS._SPEED)
         if self.read(HamsterS.RIGHT_WHEEL) == HamsterS._SPEED_UNSET:
@@ -436,9 +439,13 @@ class HamsterS(Robot):
         if self.read(HamsterS.WHEEL_MOVE) != 0:
             self.write(HamsterS.WHEEL_MOVE, 0)
         if unit in ('both', 'left'):
-            self.write(HamsterS.LEFT_WHEEL, self.read(HamsterS.LEFT_WHEEL) + self._get_speed(speed))
+            cur = self.read(HamsterS.LEFT_WHEEL)
+            cur = 0 if cur == HamsterS._SPEED_UNSET else cur
+            self.write(HamsterS.LEFT_WHEEL, cur + self._get_speed(speed))
         if unit in ('both', 'right'):
-            self.write(HamsterS.RIGHT_WHEEL, self.read(HamsterS.RIGHT_WHEEL) + self._get_speed(speed))
+            cur = self.read(HamsterS.RIGHT_WHEEL)
+            cur = 0 if cur == HamsterS._SPEED_UNSET else cur
+            self.write(HamsterS.RIGHT_WHEEL, cur + self._get_speed(speed))
 
     def stop(self):
         self._stop_trace()

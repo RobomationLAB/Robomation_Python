@@ -301,6 +301,9 @@ class Beagle(Robot):
 
     def _move_time_impl(self, seconds):
         self._begin_speed()
+        # 거리 이동 뒤에는 wheel.move 가 남아 있어 속도만 써서는 움직이지 않는다 → 거리 제한을 푼다
+        if self.read(Beagle.WHEEL_MOVE) != 0:
+            self.write(Beagle.WHEEL_MOVE, 0)
         if self.read(Beagle.LEFT_WHEEL) == Beagle._SPEED_UNSET:
             self.write(Beagle.LEFT_WHEEL, Beagle._SPEED)
         if self.read(Beagle.RIGHT_WHEEL) == Beagle._SPEED_UNSET:
@@ -346,9 +349,13 @@ class Beagle(Robot):
         if self.read(Beagle.WHEEL_MOVE) != 0:
             self.write(Beagle.WHEEL_MOVE, 0)
         if unit in ('both', 'left'):
-            self.write(Beagle.LEFT_WHEEL, self.read(Beagle.LEFT_WHEEL) + self._get_speed(speed))
+            cur = self.read(Beagle.LEFT_WHEEL)
+            cur = 0 if cur == Beagle._SPEED_UNSET else cur
+            self.write(Beagle.LEFT_WHEEL, cur + self._get_speed(speed))
         if unit in ('both', 'right'):
-            self.write(Beagle.RIGHT_WHEEL, self.read(Beagle.RIGHT_WHEEL) + self._get_speed(speed))
+            cur = self.read(Beagle.RIGHT_WHEEL)
+            cur = 0 if cur == Beagle._SPEED_UNSET else cur
+            self.write(Beagle.RIGHT_WHEEL, cur + self._get_speed(speed))
 
     def stop(self):
         self._stop_move()

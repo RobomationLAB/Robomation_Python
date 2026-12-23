@@ -275,9 +275,13 @@ class Hamster(Robot):
             return _err(Hamster, 'change_wheel_speed', 'speed', speed, 'int | float')
         self._stop_trace()
         if unit in ('both', 'left'):
-            self.write(Hamster.LEFT_WHEEL, self.read(Hamster.LEFT_WHEEL) + self._get_speed(speed))
+            cur = self.read(Hamster.LEFT_WHEEL)
+            cur = 0 if cur == Hamster._SPEED_UNSET else cur
+            self.write(Hamster.LEFT_WHEEL, cur + self._get_speed(speed))
         if unit in ('both', 'right'):
-            self.write(Hamster.RIGHT_WHEEL, self.read(Hamster.RIGHT_WHEEL) + self._get_speed(speed))
+            cur = self.read(Hamster.RIGHT_WHEEL)
+            cur = 0 if cur == Hamster._SPEED_UNSET else cur
+            self.write(Hamster.RIGHT_WHEEL, cur + self._get_speed(speed))
 
     def stop(self):
         self._stop_trace()

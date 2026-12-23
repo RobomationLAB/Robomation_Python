@@ -301,6 +301,9 @@ class Pio(Robot):
 
     def _move_time_impl(self, seconds):
         self._begin_speed()
+        # 거리 이동 뒤에는 wheel.move 가 남아 있어 속도만 써서는 움직이지 않는다 → 거리 제한을 푼다
+        if self.read(Pio.WHEEL_MOVE) != 0:
+            self.write(Pio.WHEEL_MOVE, 0)
         if self.read(Pio.LEFT_WHEEL) == Pio._SPEED_UNSET:
             self.write(Pio.LEFT_WHEEL, Pio._SPEED)
         if self.read(Pio.RIGHT_WHEEL) == Pio._SPEED_UNSET:
@@ -346,9 +349,13 @@ class Pio(Robot):
         if self.read(Pio.WHEEL_MOVE) != 0:
             self.write(Pio.WHEEL_MOVE, 0)
         if unit in ('both', 'left'):
-            self.write(Pio.LEFT_WHEEL, self.read(Pio.LEFT_WHEEL) + self._get_speed(speed))
+            cur = self.read(Pio.LEFT_WHEEL)
+            cur = 0 if cur == Pio._SPEED_UNSET else cur
+            self.write(Pio.LEFT_WHEEL, cur + self._get_speed(speed))
         if unit in ('both', 'right'):
-            self.write(Pio.RIGHT_WHEEL, self.read(Pio.RIGHT_WHEEL) + self._get_speed(speed))
+            cur = self.read(Pio.RIGHT_WHEEL)
+            cur = 0 if cur == Pio._SPEED_UNSET else cur
+            self.write(Pio.RIGHT_WHEEL, cur + self._get_speed(speed))
 
     def turbo(self, on: bool = True):
         if not isinstance(on, bool):
